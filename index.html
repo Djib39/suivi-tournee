@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2f5d34">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tournée">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="leaflet/leaflet.css">
+<link rel="stylesheet" href="style.css">
+<title>Suivi de tournée</title>
+</head>
+<body>
+<main>
+  <div class="row">
+    <h1 class="grow">🌱 Suivi de tournée</h1>
+    <span class="gps"><span class="dot" id="gpsDot"></span><span id="gpsTxt">GPS inactif</span></span>
+  </div>
+
+  <div id="warn" class="warn hide"></div>
+
+  <section class="card hide" id="installCard">
+    <div class="row">
+      <div class="grow"><b>📲 Installer l'appli</b><div class="muted" id="installTxt"></div></div>
+      <button class="small hide" id="btnInstall">Installer</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="stats">
+      <div class="stat"><b id="sDist">0,00</b><span>km parcourus</span></div>
+      <div class="stat"><b id="sTime">00:00</b><span>durée</span></div>
+      <div class="stat"><b id="sPts">0</b><span>prélèvements</span></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div id="map"></div>
+    <div class="row wrap" style="margin-top:8px">
+      <button class="small sec" id="lySat">🛰 Satellite</button>
+      <button class="small sec" id="lyPlan">🗺 Plan</button>
+      <button class="small sec" id="btnFollow">⌖ Me suivre</button>
+      <button class="small sec" id="btnFit">⛶ Cadrer</button>
+    </div>
+    <div class="banner hide" id="viewBanner" style="margin-top:8px">
+      <span class="muted grow" id="viewTxt"></span>
+      <button class="small sec" id="viewClose">✕ Revenir</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="muted">Parcelle active</div>
+    <div class="row" style="margin:4px 0 8px">
+      <b class="grow" id="actTxt">—</b>
+    </div>
+    <select id="actSel" aria-label="Parcelle active"><option value="">Auto (détection par la position GPS)</option></select>
+  </section>
+
+  <section class="card" id="ctrl">
+    <button class="big" id="btnStart">▶ Démarrer la tournée</button>
+    <div id="runCtrl" class="hide" style="display:grid;gap:8px">
+      <button class="big" id="btnPoint" style="background:var(--amber);color:#000">📍 Prélèvement ici</button>
+      <div class="row">
+        <button class="sec grow" id="btnUndo">↩ Annuler le dernier</button>
+        <button class="sec grow" id="btnEditLast">✎ Détails du dernier</button>
+      </div>
+      <div class="row">
+        <button class="sec grow" id="btnSleep">🌙 Veille noire</button>
+        <button class="sec grow" id="btnStop">⏹ Terminer</button>
+      </div>
+      <div class="muted" id="remoteState"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Parcelles du jour</h2>
+    <div class="row wrap">
+      <button class="small" id="btnImport">📂 Importer (GeoJSON, KML, GPX)</button>
+      <button class="small sec" id="btnClearP">Tout effacer</button>
+    </div>
+    <input type="file" id="fileImport" class="hide" multiple accept=".geojson,.json,.kml,.gpx,application/json,application/geo+json,application/vnd.google-earth.kml+xml,application/gpx+xml,text/xml">
+    <ul id="pList" style="margin-top:10px"></ul>
+    <div class="muted" id="pEmpty">Aucune parcelle importée. Importez les contours avant de partir (avec réseau).</div>
+    <div style="margin-top:12px" class="hide" id="dlBox">
+      <div class="row wrap">
+        <button class="small" id="btnDl">⬇ Télécharger la carte (hors-ligne)</button>
+        <button class="small sec" id="btnDlRegion">⬇ Région Bourgogne-Franche-Comté</button>
+        <button class="small sec hide" id="btnDlStop">Annuler</button>
+      </div>
+      <progress id="dlProg" class="hide" value="0" max="1" style="margin-top:8px"></progress>
+      <div class="muted" id="dlTxt"></div>
+    </div>
+  </section>
+
+  <section class="card hide" id="curPointsCard">
+    <h2>Prélèvements de la tournée</h2>
+    <ul id="curPoints"></ul>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>🎮 Télécommande et réglages</summary>
+      <div class="muted" style="margin:6px 0">
+        Fonctionne avec une télécommande Bluetooth type clicker de présentation (touches Page suivante / précédente),
+        un bouton de casque ou d'écouteurs filaires (lecture/pause), ou tout clavier Bluetooth.
+        L'écran doit rester allumé : utilisez la « veille noire » pour économiser la batterie.
+      </div>
+      <div class="row wrap">
+        <button class="small sec" id="btnLearnAdd">Définir la touche « Prélèvement »</button>
+        <button class="small sec" id="btnLearnUndo">Définir la touche « Annuler »</button>
+        <button class="small sec" id="btnKeyReset">Réinitialiser</button>
+      </div>
+      <div class="muted" id="keyInfo" style="margin:6px 0"></div>
+      <label><input type="checkbox" id="cfgMedia"> Mode média (boutons casque / télécommande média, via un son silencieux)</label>
+      <label><input type="checkbox" id="cfgBeep"> Bip sonore à chaque prélèvement</label>
+      <label><input type="checkbox" id="cfgVoice"> Annonce vocale (« prélèvement 3 »)</label>
+      <label><input type="checkbox" id="cfgVib"> Vibration</label>
+      <div class="row wrap" style="margin-top:10px">
+        <button class="small sec" id="btnClearTiles">Vider les cartes hors-ligne</button>
+        <span class="muted" id="cacheInfo"></span>
+      </div>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>Historique</h2>
+    <ul id="history"></ul>
+    <div class="muted" id="histEmpty">Aucune tournée enregistrée.</div>
+  </section>
+
+  <p class="muted" style="text-align:center">Données stockées uniquement sur cet appareil. Pensez à exporter (GPX / CSV).<br>Fonds de carte : © IGN – Géoplateforme</p>
+</main>
+
+<div class="overlay" id="ovPoint">
+  <div class="sheet">
+    <h2 id="ptTitle">Prélèvement</h2>
+    <div class="muted" id="ptPos"></div>
+    <label for="fClient">Client</label>
+    <input id="fClient" list="dlClients" autocomplete="off" placeholder="Nom du client">
+    <datalist id="dlClients"></datalist>
+    <label for="fParcelle">Parcelle</label>
+    <input id="fParcelle" autocomplete="off" placeholder="ex. Les Grands Champs">
+    <label for="fRef">Référence échantillon</label>
+    <input id="fRef" autocomplete="off" placeholder="ex. A-014">
+    <label for="fProf">Profondeur</label>
+    <select id="fProf">
+      <option value="">—</option><option>0-20 cm</option><option>0-30 cm</option><option>30-60 cm</option><option>60-90 cm</option>
+    </select>
+    <label for="fNotes">Notes</label>
+    <textarea id="fNotes" placeholder="Culture, état du sol, humidité…"></textarea>
+    <div class="row" style="margin-top:14px">
+      <button class="sec grow" id="ptCancel">Annuler</button>
+      <button class="grow" id="ptSave">Enregistrer</button>
+    </div>
+  </div>
+</div>
+
+<div id="sleep"><span>Veille noire — maintenez 2 s pour réveiller</span></div>
+
+<script src="leaflet/leaflet.js"></script>
+<script src="geo.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

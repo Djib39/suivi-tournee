@@ -1,0 +1,10 @@
+SUIVI DE TOURNÉE – installation
+================================
+1) Mettre ce dossier en ligne (https obligatoire pour l'installation et le hors-ligne) :
+   - Netlify : aller sur app.netlify.com/drop, glisser-déposer le dossier "suivi-tournee" décompressé.
+   - ou GitHub Pages : créer un dépôt, y envoyer le contenu du dossier, activer Pages (branche main, racine).
+2) Ouvrir l'adresse obtenue sur le téléphone (Chrome sur Android / Safari sur iPhone).
+3) Installer : Android = menu ⋮ > Installer l'application ; iPhone = Partager > Sur l'écran d'accueil.
+4) Avant la tournée, avec du réseau : importer les parcelles puis « Télécharger la carte (hors-ligne) ».
+5) Télécommande : Réglages > "Définir la touche Prélèvement", puis appuyer sur la télécommande.
+Les données restent sur le téléphone. Exportez en GPX/CSV après chaque tournée.

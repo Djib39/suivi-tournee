@@ -1,0 +1,17 @@
+{
+  "name": "Suivi de tournée – prélèvements de terre",
+  "short_name": "Tournée",
+  "description": "Suivi GPS de tournée de prélèvements de terre, carte satellite, parcelles du jour, télécommande.",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#141a15",
+  "theme_color": "#2f5d34",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
