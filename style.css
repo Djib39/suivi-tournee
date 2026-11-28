@@ -60,3 +60,18 @@ details summary{cursor:pointer;font-weight:600;padding:4px 0}
 .nolabels .plabel{display:none}
 .pinwrap{background:transparent;border:0}
 .pin{background:#e3a936;color:#000;border:2px solid #fff;border-radius:50%;width:24px;height:24px;line-height:20px;text-align:center;font-weight:700;font-size:11px;box-shadow:0 1px 4px #0008}
+
+/* sections repliables */
+.foldhead{display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;-webkit-user-select:none}
+.foldhead h2{margin:0}
+.chev{transition:transform .2s;color:var(--muted)}
+.card.closed .chev{transform:rotate(-90deg)}
+.card.closed .foldbody{display:none}
+.foldbody{margin-top:10px}
+/* filtres */
+.filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
+.filters .full{grid-column:1/-1}
+.filters select,.filters input{padding:10px;font-size:.9rem}
+.hidelabels .plabel{display:none}
+.chk{display:flex;gap:8px;align-items:center;margin:10px 0 0;color:var(--ink)}
+.kv{font-size:.8rem;color:var(--muted);margin-top:4px}

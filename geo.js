@@ -66,6 +66,7 @@
 
   var NAME_KEYS = ['nom', 'name', 'parcelle', 'libelle', 'id_parcel', 'numero', 'num_parcel', 'ilot', 'num_ilot', 'ref', 'id'];
   var CLIENT_KEYS = ['client', 'exploitant', 'agriculteur', 'proprietaire', 'exploitation', 'beneficiaire', 'adherent'];
+  var LOC_KEYS = ['commune', 'localite', 'localité', 'ville', 'village', 'lieu_dit', 'lieudit', 'nom_com', 'city', 'town', 'lieu'];
   function pick(props, keys) {
     if (!props) return '';
     var low = {};
@@ -93,13 +94,14 @@
       if (!simples.length) { ignored++; return; }
       var base = it.name || pick(it.props, NAME_KEYS);
       var client = it.client || pick(it.props, CLIENT_KEYS);
+      var loc = it.loc || pick(it.props, LOC_KEYS);
       simples.forEach(function (g, k) {
         var coords = strip(g.coordinates);
         if (lambert) coords = conv(coords, function (p) { return G.l93(p[0], p[1]); });
         var geom = { type: g.type, coordinates: coords };
         var bb = bboxOf(geom);
         if (!(bb[0] >= -180 && bb[2] <= 180 && bb[1] >= -90 && bb[3] <= 90)) { ignored++; return; }
-        res.push({ nom: base ? (simples.length > 1 ? base + ' (' + (k + 1) + ')' : base) : '', client: client, geom: geom, bbox: bb });
+        res.push({ nom: base ? (simples.length > 1 ? base + ' (' + (k + 1) + ')' : base) : '', client: client, loc: loc, geom: geom, bbox: bb });
       });
     });
     res.forEach(function (r, i) { if (!r.nom) r.nom = 'Parcelle ' + (i + 1); });
@@ -229,6 +231,51 @@
     if (g.type === 'Polygon') return inPoly(g.coordinates, lon, lat);
     for (var i = 0; i < g.coordinates.length; i++) if (inPoly(g.coordinates[i], lon, lat)) return true;
     return false;
+  };
+
+  // ---------- distance au bord / rattachement à la parcelle ----------
+  function segDist(px, py, ax, ay, bx, by) {
+    var dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy, t = l ? ((px - ax) * dx + (py - ay) * dy) / l : 0;
+    t = Math.max(0, Math.min(1, t));
+    var cx = ax + t * dx, cy = ay + t * dy;
+    return Math.sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy));
+  }
+  // distance (m) du point au bord de la parcelle (dedans ou dehors)
+  G.edgeDist = function (p, lon, lat) {
+    var g = p.geom;
+    if (g.type === 'Point') return Math.abs(G.dist(lat, lon, g.coordinates[1], g.coordinates[0]) - G.POINT_RADIUS);
+    var kx = 111320 * Math.cos(lat * R), ky = 110540, best = Infinity;
+    var polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
+    polys.forEach(function (rings) {
+      rings.forEach(function (r) {
+        for (var i = 1; i < r.length; i++) {
+          var d = segDist(0, 0, (r[i - 1][0] - lon) * kx, (r[i - 1][1] - lat) * ky, (r[i][0] - lon) * kx, (r[i][1] - lat) * ky);
+          if (d < best) best = d;
+        }
+      });
+    });
+    return best;
+  };
+  // Trouve la parcelle correspondant à la position exacte.
+  // -> {p, how:'dedans'|'proche', edge} ou null (nearM = tolérance en mètres pour « proche »)
+  G.locate = function (list, lon, lat, nearM) {
+    var inside = null, insideEdge = -1, i, d;
+    for (i = 0; i < list.length; i++) {
+      if (G.contains(list[i], lon, lat)) {
+        d = G.edgeDist(list[i], lon, lat);
+        if (d > insideEdge) { inside = list[i]; insideEdge = d; }   // en cas de chevauchement : la plus « profonde »
+      }
+    }
+    if (inside) return { p: inside, how: 'dedans', edge: insideEdge };
+    var best = null, bd = Infinity, mLat = nearM / 110540, mLon = nearM / (111320 * Math.cos(lat * R));
+    for (i = 0; i < list.length; i++) {
+      var b = list[i].bbox;
+      if (lon < b[0] - mLon || lon > b[2] + mLon || lat < b[1] - mLat || lat > b[3] + mLat) continue;
+      d = G.edgeDist(list[i], lon, lat);
+      if (d < bd) { bd = d; best = list[i]; }
+    }
+    if (best && bd <= nearM) return { p: best, how: 'proche', edge: bd };
+    return null;
   };
 
   // ---------- surface (hectares, approximation plane locale) ----------

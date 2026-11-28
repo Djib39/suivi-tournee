@@ -1,17 +1,17 @@
 /* Service worker : coquille de l'appli + tuiles cartographiques IGN en cache. */
-var VER = 'v1';
+var VER = 'v2';
 var SHELL = 'shell-' + VER;
 var TILES = 'tiles-v1';
 var FILES = [
-  './', './index.html', './app.js', './geo.js', './style.css', './manifest.webmanifest',
+  './', './index.html', './app.js', './geo.js', './nmea.js', './style.css', './manifest.webmanifest',
   './leaflet/leaflet.js', './leaflet/leaflet.css',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'
 ];
-var TILE_HOST = 'data.geopf.fr';
-var MAX_TILES = 7000;
+var TILE_HOSTS = ['data.geopf.fr', 'a.basemaps.cartocdn.com'];
+var MAX_TILES = 20000;
 
 self.addEventListener('install', function (e) {
-  e.waitUntil(caches.open(SHELL).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); }));
+  e.waitUntil(caches.open(SHELL).then(function (c) { return c.addAll(FILES.map(function (u) { return new Request(u, { cache: 'reload' }); })); }).then(function () { return self.skipWaiting(); }));
 });
 
 self.addEventListener('activate', function (e) {
@@ -68,6 +68,6 @@ self.addEventListener('fetch', function (e) {
   var req = e.request;
   if (req.method !== 'GET') return;
   var url = new URL(req.url);
-  if (url.hostname === TILE_HOST) { e.respondWith(tile(req)); return; }
+  if (TILE_HOSTS.indexOf(url.hostname) >= 0) { e.respondWith(tile(req)); return; }
   if (url.origin === self.location.origin) { e.respondWith(shell(req)); }
 });

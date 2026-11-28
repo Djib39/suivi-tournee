@@ -41,8 +41,12 @@
   <section class="card">
     <div id="map"></div>
     <div class="row wrap" style="margin-top:8px">
+      <button class="small sec" id="lySatLab">🛰 Satellite + villes</button>
       <button class="small sec" id="lySat">🛰 Satellite</button>
       <button class="small sec" id="lyPlan">🗺 Plan</button>
+    </div>
+    <div class="row wrap" style="margin-top:6px">
+      <button class="small sec" id="btnLabels">🏷 Noms des parcelles</button>
       <button class="small sec" id="btnFollow">⌖ Me suivre</button>
       <button class="small sec" id="btnFit">⛶ Cadrer</button>
     </div>
@@ -53,11 +57,32 @@
   </section>
 
   <section class="card">
-    <div class="muted">Parcelle active</div>
-    <div class="row" style="margin:4px 0 8px">
-      <b class="grow" id="actTxt">—</b>
+    <div class="muted">Parcelle à la position exacte</div>
+    <div style="margin:4px 0 2px"><b id="actTxt">—</b></div>
+    <div class="kv" id="actSub"></div>
+    <label for="actSel" style="margin-top:8px">Rattachement des prélèvements</label>
+    <select id="actSel" aria-label="Rattachement"><option value="">Auto : selon la position GPS exacte</option></select>
+  </section>
+
+  <section class="card">
+    <div class="muted">Source de position</div>
+    <div class="row" style="margin-top:4px">
+      <select id="srcSel" class="grow" aria-label="Source de position">
+        <option value="phone">📱 GPS du téléphone</option>
+        <option value="module">📡 Module GNSS externe (UM982…)</option>
+      </select>
+      <button class="small sec hide" id="btnModule">Connecter</button>
     </div>
-    <select id="actSel" aria-label="Parcelle active"><option value="">Auto (détection par la position GPS)</option></select>
+    <div class="hide" id="modBox">
+      <div class="filters">
+        <div><label for="linkSel" style="margin-top:0">Liaison</label>
+          <select id="linkSel"><option value="bt">Bluetooth (SPP)</option><option value="usb">USB / série</option></select></div>
+        <div><label for="baudSel" style="margin-top:0">Vitesse (bauds)</label>
+          <select id="baudSel"><option>9600</option><option>38400</option><option>57600</option><option selected>115200</option><option>230400</option><option>460800</option></select></div>
+      </div>
+      <label class="chk"><input type="checkbox" id="cfgFallback"> Repli automatique sur le GPS du téléphone si le module ne répond plus</label>
+      <div class="kv" id="modInfo">Module non connecté.</div>
+    </div>
   </section>
 
   <section class="card" id="ctrl">
@@ -76,29 +101,42 @@
     </div>
   </section>
 
-  <section class="card">
-    <h2>Parcelles du jour</h2>
-    <div class="row wrap">
-      <button class="small" id="btnImport">📂 Importer (GeoJSON, KML, GPX)</button>
-      <button class="small sec" id="btnClearP">Tout effacer</button>
+  <section class="card" id="cardParc">
+    <div class="foldhead" data-fold="parc">
+      <h2 class="grow">Parcelles du jour <span class="muted" id="pCount"></span></h2><span class="chev">▾</span>
     </div>
-    <input type="file" id="fileImport" class="hide" multiple accept=".geojson,.json,.kml,.gpx,application/json,application/geo+json,application/vnd.google-earth.kml+xml,application/gpx+xml,text/xml">
-    <ul id="pList" style="margin-top:10px"></ul>
-    <div class="muted" id="pEmpty">Aucune parcelle importée. Importez les contours avant de partir (avec réseau).</div>
-    <div style="margin-top:12px" class="hide" id="dlBox">
+    <div class="foldbody">
       <div class="row wrap">
-        <button class="small" id="btnDl">⬇ Télécharger la carte (hors-ligne)</button>
-        <button class="small sec" id="btnDlRegion">⬇ Région Bourgogne-Franche-Comté</button>
-        <button class="small sec hide" id="btnDlStop">Annuler</button>
+        <button class="small" id="btnImport">📂 Importer (GeoJSON, KML, GPX)</button>
+        <button class="small sec" id="btnClearP">Tout effacer</button>
       </div>
-      <progress id="dlProg" class="hide" value="0" max="1" style="margin-top:8px"></progress>
-      <div class="muted" id="dlTxt"></div>
+      <input type="file" id="fileImport" class="hide" multiple accept=".geojson,.json,.kml,.gpx,application/json,application/geo+json,application/vnd.google-earth.kml+xml,application/gpx+xml,text/xml">
+      <div class="filters" id="filters">
+        <select id="fLoc" aria-label="Localité"><option value="">Toutes les localités</option></select>
+        <select id="fCli" aria-label="Client"><option value="">Tous les clients</option></select>
+        <select id="fStat" aria-label="Statut">
+          <option value="">À faire + faites</option><option value="todo">À faire</option><option value="done">Faites</option>
+        </select>
+        <input id="fQ" type="search" placeholder="Rechercher…" aria-label="Rechercher">
+        <button class="small sec full" id="btnFiltReset">Réinitialiser les filtres</button>
+      </div>
+      <ul id="pList"></ul>
+      <div class="muted" id="pEmpty">Aucune parcelle importée. Importez les contours avant de partir (avec réseau).</div>
+      <div style="margin-top:12px" class="hide" id="dlBox">
+        <div class="row wrap">
+          <button class="small" id="btnDl">⬇ Télécharger la carte (hors-ligne)</button>
+          <button class="small sec" id="btnDlRegion">⬇ Région Bourgogne-Franche-Comté</button>
+          <button class="small sec hide" id="btnDlStop">Annuler</button>
+        </div>
+        <progress id="dlProg" class="hide" value="0" max="1" style="margin-top:8px"></progress>
+        <div class="muted" id="dlTxt"></div>
+      </div>
     </div>
   </section>
 
   <section class="card hide" id="curPointsCard">
-    <h2>Prélèvements de la tournée</h2>
-    <ul id="curPoints"></ul>
+    <div class="foldhead" data-fold="pts"><h2 class="grow">Prélèvements de la tournée</h2><span class="chev">▾</span></div>
+    <div class="foldbody"><ul id="curPoints"></ul></div>
   </section>
 
   <section class="card">
@@ -115,10 +153,10 @@
         <button class="small sec" id="btnKeyReset">Réinitialiser</button>
       </div>
       <div class="muted" id="keyInfo" style="margin:6px 0"></div>
-      <label><input type="checkbox" id="cfgMedia"> Mode média (boutons casque / télécommande média, via un son silencieux)</label>
-      <label><input type="checkbox" id="cfgBeep"> Bip sonore à chaque prélèvement</label>
-      <label><input type="checkbox" id="cfgVoice"> Annonce vocale (« prélèvement 3 »)</label>
-      <label><input type="checkbox" id="cfgVib"> Vibration</label>
+      <label class="chk"><input type="checkbox" id="cfgMedia"> Mode média (boutons casque / télécommande média, via un son silencieux)</label>
+      <label class="chk"><input type="checkbox" id="cfgBeep"> Bip sonore à chaque prélèvement</label>
+      <label class="chk"><input type="checkbox" id="cfgVoice"> Annonce vocale (« prélèvement 3 »)</label>
+      <label class="chk"><input type="checkbox" id="cfgVib"> Vibration</label>
       <div class="row wrap" style="margin-top:10px">
         <button class="small sec" id="btnClearTiles">Vider les cartes hors-ligne</button>
         <span class="muted" id="cacheInfo"></span>
@@ -127,12 +165,14 @@
   </section>
 
   <section class="card">
-    <h2>Historique</h2>
-    <ul id="history"></ul>
-    <div class="muted" id="histEmpty">Aucune tournée enregistrée.</div>
+    <div class="foldhead" data-fold="hist"><h2 class="grow">Historique</h2><span class="chev">▾</span></div>
+    <div class="foldbody">
+      <ul id="history"></ul>
+      <div class="muted" id="histEmpty">Aucune tournée enregistrée.</div>
+    </div>
   </section>
 
-  <p class="muted" style="text-align:center">Données stockées uniquement sur cet appareil. Pensez à exporter (GPX / CSV).<br>Fonds de carte : © IGN – Géoplateforme</p>
+  <p class="muted" style="text-align:center">Données stockées uniquement sur cet appareil. Pensez à exporter (GPX / CSV).<br>Fonds de carte : © IGN – Géoplateforme · Noms de lieux : © OpenStreetMap, © CARTO</p>
 </main>
 
 <div class="overlay" id="ovPoint">
@@ -163,6 +203,7 @@
 
 <script src="leaflet/leaflet.js"></script>
 <script src="geo.js"></script>
+<script src="nmea.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
