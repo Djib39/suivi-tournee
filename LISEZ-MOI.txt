@@ -1,4 +1,4 @@
-SUIVI DE TOURNÉE – installation
+PRELEV.IO – installation
 ================================
 1) Mettre ce dossier en ligne (https obligatoire pour l'installation et le hors-ligne) :
    GitHub Pages : Settings > Pages > Deploy from a branch > main > / (root).

@@ -6,18 +6,18 @@
 <meta name="theme-color" content="#2f5d34">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Tournée">
+<meta name="apple-mobile-web-app-title" content="Prelev.IO">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="leaflet/leaflet.css">
 <link rel="stylesheet" href="style.css">
-<title>Suivi de tournée</title>
+<title>Prelev.IO</title>
 </head>
 <body>
 <main>
   <div class="row">
-    <h1 class="grow">🌱 Suivi de tournée</h1>
+    <h1 class="grow">🌱 Prelev.IO</h1>
     <span class="gps"><span class="dot" id="gpsDot"></span><span id="gpsTxt">GPS inactif</span></span>
   </div>
 
@@ -157,6 +157,8 @@
       <label class="chk"><input type="checkbox" id="cfgBeep"> Bip sonore à chaque prélèvement</label>
       <label class="chk"><input type="checkbox" id="cfgVoice"> Annonce vocale (« prélèvement 3 »)</label>
       <label class="chk"><input type="checkbox" id="cfgVib"> Vibration</label>
+      <label for="labSel" style="margin-top:12px">Noms de lieux sur la vue satellite</label>
+      <select id="labSel"><option value="esri">Esri (villes, villages)</option><option value="ign">Plan IGN en transparence</option></select>
       <div class="row wrap" style="margin-top:10px">
         <button class="small sec" id="btnClearTiles">Vider les cartes hors-ligne</button>
         <span class="muted" id="cacheInfo"></span>
@@ -172,13 +174,15 @@
     </div>
   </section>
 
-  <p class="muted" style="text-align:center">Données stockées uniquement sur cet appareil. Pensez à exporter (GPX / CSV).<br>Fonds de carte : © IGN – Géoplateforme · Noms de lieux : © OpenStreetMap, © CARTO</p>
+  <p class="muted" style="text-align:center">Données stockées uniquement sur cet appareil. Pensez à exporter (GPX / CSV).<br>Fonds de carte : © IGN – Géoplateforme · Noms de lieux : © Esri, HERE, Garmin, OpenStreetMap</p>
 </main>
 
 <div class="overlay" id="ovPoint">
   <div class="sheet">
     <h2 id="ptTitle">Prélèvement</h2>
     <div class="muted" id="ptPos"></div>
+    <label for="fPar">Rattacher à une parcelle importée</label>
+    <select id="fPar"><option value="">— saisie libre —</option></select>
     <label for="fClient">Client</label>
     <input id="fClient" list="dlClients" autocomplete="off" placeholder="Nom du client">
     <datalist id="dlClients"></datalist>
@@ -186,6 +190,8 @@
     <input id="fParcelle" autocomplete="off" placeholder="ex. Les Grands Champs">
     <label for="fRef">Référence échantillon</label>
     <input id="fRef" autocomplete="off" placeholder="ex. A-014">
+    <label for="fLocPt">Localité</label>
+    <input id="fLocPt" autocomplete="off" placeholder="Commune, lieu-dit">
     <label for="fProf">Profondeur</label>
     <select id="fProf">
       <option value="">—</option><option>0-20 cm</option><option>0-30 cm</option><option>30-60 cm</option><option>60-90 cm</option>

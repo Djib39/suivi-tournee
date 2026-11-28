@@ -1,7 +1,7 @@
 {
-  "name": "Suivi de tournée – prélèvements de terre",
-  "short_name": "Tournée",
-  "description": "Suivi GPS de tournée de prélèvements de terre, carte satellite, parcelles du jour, télécommande.",
+  "name": "Prelev.IO – prélèvements de terre",
+  "short_name": "Prelev.IO",
+  "description": "Prelev.IO : suivi GPS des tournées de prélèvements de terre, carte satellite, parcelles du jour, télécommande.",
   "lang": "fr",
   "start_url": "./",
   "scope": "./",

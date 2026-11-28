@@ -1,5 +1,5 @@
 /* Service worker : coquille de l'appli + tuiles cartographiques IGN en cache. */
-var VER = 'v2';
+var VER = 'v3';
 var SHELL = 'shell-' + VER;
 var TILES = 'tiles-v1';
 var FILES = [
@@ -7,7 +7,7 @@ var FILES = [
   './leaflet/leaflet.js', './leaflet/leaflet.css',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'
 ];
-var TILE_HOSTS = ['data.geopf.fr', 'a.basemaps.cartocdn.com'];
+var TILE_HOSTS = ['data.geopf.fr', 'server.arcgisonline.com'];
 var MAX_TILES = 20000;
 
 self.addEventListener('install', function (e) {
@@ -18,6 +18,13 @@ self.addEventListener('activate', function (e) {
   e.waitUntil(
     caches.keys().then(function (keys) {
       return Promise.all(keys.filter(function (k) { return k.indexOf('shell-') === 0 && k !== SHELL; }).map(function (k) { return caches.delete(k); }));
+    }).then(function () {
+      // purge des anciennes tuiles CARTO (filigrane « API KEY REQUIRED »)
+      return caches.open(TILES).then(function (c) {
+        return c.keys().then(function (ks) {
+          return Promise.all(ks.filter(function (r) { return r.url.indexOf('cartocdn.com') >= 0; }).map(function (r) { return c.delete(r); }));
+        });
+      });
     }).then(function () { return self.clients.claim(); })
   );
 });

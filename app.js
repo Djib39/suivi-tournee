@@ -8,7 +8,7 @@
   var TPL = {
     sat: WMTS + '&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&FORMAT=image/jpeg',
     plan: WMTS + '&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&FORMAT=image/png',
-    labels: 'https://a.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}.png'   // noms de villes et villages (transparent)
+    labels: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'   // noms de villes et villages (transparent, sans clé)
   };
   var LABEL_MAXZ = 17;                                      // zoom max des noms de lieux pré-téléchargés
   var BFC_BOUNDS = [2.85, 46.15, 7.15, 48.4];              // Bourgogne-Franche-Comté (approx.)
@@ -24,9 +24,9 @@
   var P = { parcelles: [], activeManual: '', importedAt: 0 };
   var C = {
     v: 2, layer: 'satlab', labels: true, beep: true, voice: true, vib: true, media: true, keyAdd: '', keyUndo: '',
-    source: 'phone', link: 'bt', baud: 115200, fallback: true, fold: {}, filt: { loc: '', cli: '', stat: '', q: '' }
+    source: 'phone', labSrc: 'esri', link: 'bt', baud: 115200, fallback: true, fold: {}, filt: { loc: '', cli: '', stat: '', q: '' }
   };
-  var viewId = '', follow = true, learn = '', editIdx = -1;
+  var viewId = '', follow = true, learn = '', editRef = null, editPid = '', openHist = {};
   var watchId = null, lastPos = null, lastFixAt = 0, wakeLock = null, actx = null, sil = null;
   var here = null, autoPid = '', candPid = '', candN = 0;
   var lastAdd = 0, saveTimer = null, dlAbort = false, deferredInstall = null;
@@ -115,8 +115,15 @@
   var base = {
     sat: L.tileLayer(TPL.sat, { maxZoom: 20, maxNativeZoom: 19, attribution: 'Orthophotos © IGN' }),
     plan: L.tileLayer(TPL.plan, { maxZoom: 20, maxNativeZoom: 18, attribution: 'Plan © IGN' }),
-    labels: L.tileLayer(TPL.labels, { pane: 'labels', maxZoom: 20, maxNativeZoom: 19, attribution: '© OpenStreetMap © CARTO' })
+    labels: null
   };
+  var labSrcActive = '';
+  function labTpl() { return C.labSrc === 'ign' ? TPL.plan : TPL.labels; }
+  function makeLabels() {
+    return C.labSrc === 'ign'
+      ? L.tileLayer(TPL.plan, { pane: 'labels', opacity: 0.55, maxZoom: 20, maxNativeZoom: 18, attribution: 'Plan © IGN' })
+      : L.tileLayer(TPL.labels, { pane: 'labels', maxZoom: 20, maxNativeZoom: 17, attribution: 'Esri, HERE, Garmin, © OpenStreetMap contributors' });
+  }
   var gParc = L.layerGroup().addTo(map), gPts = L.layerGroup().addTo(map);
   var trackLine = L.polyline([], { color: '#4da3ff', weight: 4, opacity: 0.95 }).addTo(map);
   var posDot = L.circleMarker([0, 0], { radius: 8, color: '#fff', weight: 3, fillColor: '#2e9e4a', fillOpacity: 1 });
@@ -125,6 +132,7 @@
 
   function setLayer(mode) {
     C.layer = (mode === 'sat' || mode === 'plan') ? mode : 'satlab';
+    if (labSrcActive !== C.labSrc || !base.labels) { if (base.labels && map.hasLayer(base.labels)) map.removeLayer(base.labels); base.labels = makeLabels(); labSrcActive = C.labSrc; }
     function toggle(l, on) { if (on) { if (!map.hasLayer(l)) l.addTo(map); } else if (map.hasLayer(l)) map.removeLayer(l); }
     toggle(base.sat, C.layer !== 'plan'); toggle(base.plan, C.layer === 'plan'); toggle(base.labels, C.layer === 'satlab');
     if (map.hasLayer(base.sat)) base.sat.bringToBack();
@@ -203,7 +211,11 @@
     gPts.clearLayers(); if (!t) return;
     t.points.forEach(function (p, i) {
       var m = L.marker([p.lat, p.lon], { icon: L.divIcon({ className: 'pinwrap', html: '<div class="pin">' + (i + 1) + '</div>', iconSize: [24, 24], iconAnchor: [12, 12] }) });
-      m.bindPopup('<b>' + (i + 1) + '. ' + esc(p.client || '—') + '</b><br>' + esc(p.parcelle) + (p.loc ? ' · ' + esc(p.loc) : '') + (p.ref ? '<br>réf. ' + esc(p.ref) : '') + (p.notes ? '<br>' + esc(p.notes) : ''));
+      m.bindPopup('<b>' + (i + 1) + '. ' + esc(p.client || '—') + '</b><br>' + esc(p.parcelle) + (p.loc ? ' · ' + esc(p.loc) : '') + (p.ref ? '<br>réf. ' + esc(p.ref) : '') + (p.notes ? '<br>' + esc(p.notes) : '') + '<br><button class="small" data-medit="1" style="margin-top:6px">✎ Modifier</button>');
+      m.on('popupopen', function (ev) {
+        var el = ev.popup.getElement(), b = el && el.querySelector('[data-medit]');
+        if (b) b.onclick = function () { m.closePopup(); openEdit(i, t.id); };
+      });
       m.addTo(gPts);
     });
   }
@@ -322,7 +334,7 @@
     var mod = C.source === 'module';
     $('btnModule').classList.toggle('hide', !mod); $('modBox').classList.toggle('hide', !mod);
     $('btnModule').textContent = serialPort ? 'Déconnecter' : 'Connecter';
-    $('srcSel').value = C.source; $('linkSel').value = C.link; $('baudSel').value = String(C.baud); $('cfgFallback').checked = !!C.fallback;
+    $('srcSel').value = C.source; $('labSel').value = C.labSrc; $('linkSel').value = C.link; $('baudSel').value = String(C.baud); $('cfgFallback').checked = !!C.fallback;
   }
   async function connectModule() {
     if (!('serial' in navigator)) { showWarn("Ce navigateur ne gère pas la liaison série (Web Serial). Utilisez Chrome récent sur Android, ou un ordinateur."); return; }
@@ -441,26 +453,37 @@
     var now = Date.now(); if (now - lastAdd < 800) return false; lastAdd = now;
     t.points.pop(); saveT(); feedback('undo'); say('Annulé'); ui(); toast('Dernier prélèvement annulé', 1500); return true;
   }
-  function openEdit(i) {
-    var t = cur(); if (!t || !t.points[i]) { toast('Aucun prélèvement à modifier'); return; }
-    var p = t.points[i]; editIdx = i;
-    $('ptTitle').textContent = 'Prélèvement n° ' + (i + 1);
-    $('ptPos').textContent = 'Position : ' + p.lat.toFixed(6) + ', ' + p.lon.toFixed(6) + ' (± ' + fmtM(p.acc) + ')' + (p.how ? ' · ' + p.how : '');
-    $('fClient').value = p.client || ''; $('fParcelle').value = p.parcelle || ''; $('fRef').value = p.ref || '';
+  // modification d'un prélèvement : tournée en cours ou terminée (tid = id de la tournée)
+  function openEdit(i, tid) {
+    var t = tid ? byId(tid) : cur();
+    if (!t || !t.points[i]) { toast('Aucun prélèvement à modifier'); return; }
+    var p = t.points[i]; editRef = { tid: t.id, i: i }; editPid = '';
+    $('ptTitle').textContent = 'Prélèvement n° ' + (i + 1) + (t.end ? ' · ' + fmtDate(t.start) : '');
+    $('ptPos').textContent = 'Position : ' + p.lat.toFixed(6) + ', ' + p.lon.toFixed(6) + ' (± ' + fmtM(p.acc) + ')' + (p.how ? ' · ' + p.how : '') + ' · ' + new Date(p.t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    var opts = '<option value="">— saisie libre —</option>';
+    P.parcelles.forEach(function (x) { opts += '<option value="' + esc(x.id) + '">' + esc(x.nom) + (x.client ? ' — ' + esc(x.client) : '') + '</option>'; });
+    $('fPar').innerHTML = opts; $('fPar').value = '';
+    $('fClient').value = p.client || ''; $('fParcelle').value = p.parcelle || ''; $('fLocPt').value = p.loc || ''; $('fRef').value = p.ref || '';
     $('fProf').value = p.prof || ''; $('fNotes').value = p.notes || '';
     var names = T.clients.slice(); P.parcelles.forEach(function (x) { if (x.client && names.indexOf(x.client) < 0) names.push(x.client); });
     $('dlClients').innerHTML = names.map(function (c) { return '<option value="' + esc(c) + '">'; }).join('');
     $('ovPoint').classList.add('on');
   }
   function saveEdit() {
-    var t = cur(); if (!t || !t.points[editIdx]) { $('ovPoint').classList.remove('on'); return; }
-    var p = t.points[editIdx];
-    p.client = $('fClient').value.trim(); p.parcelle = $('fParcelle').value.trim(); p.ref = $('fRef').value.trim();
+    var t = editRef && byId(editRef.tid), p = t && t.points[editRef.i];
+    if (!p) { $('ovPoint').classList.remove('on'); return; }
+    p.client = $('fClient').value.trim(); p.parcelle = $('fParcelle').value.trim(); p.loc = $('fLocPt').value.trim(); p.ref = $('fRef').value.trim();
     p.prof = $('fProf').value; p.notes = $('fNotes').value.trim();
+    if (editPid) { p.pid = editPid; p.how = 'corrigé à la main'; }
     if (p.client && T.clients.indexOf(p.client) < 0) T.clients.push(p.client);
-    saveT(); $('ovPoint').classList.remove('on'); editIdx = -1; ui();
+    saveT(); $('ovPoint').classList.remove('on'); editRef = null; ui();
+    toast('Prélèvement modifié', 1500);
   }
-  function delPoint(i) { var t = cur(); if (!t || !confirm('Supprimer ce prélèvement ?')) return; t.points.splice(i, 1); saveT(); ui(); }
+  function delPoint(i, tid) {
+    var t = tid ? byId(tid) : cur();
+    if (!t || !t.points[i] || !confirm('Supprimer ce prélèvement ?')) return;
+    t.points.splice(i, 1); saveT(); ui();
+  }
   function sheetOpen() { return $('ovPoint').classList.contains('on'); }
 
   // ================= Télécommande =================
@@ -501,7 +524,7 @@
     } catch (e) {}
     if ('mediaSession' in navigator) {
       try {
-        navigator.mediaSession.metadata = new MediaMetadata({ title: 'Tournée en cours', artist: 'Suivi de tournée', album: 'Prélèvements' });
+        navigator.mediaSession.metadata = new MediaMetadata({ title: 'Tournée en cours', artist: 'Prelev.IO', album: 'Prélèvements' });
         navigator.mediaSession.playbackState = 'playing';
         var add = function () {
           quickAdd('media');
@@ -623,18 +646,18 @@
     var mb = map.getBounds(); return [mb.getWest(), mb.getSouth(), mb.getEast(), mb.getNorth()];
   }
   function tileList(b, plan) {
-    var list = [], z, x, y;
+    var list = [], z, x, y, lt = labTpl();
     for (z = plan.zMin; z <= plan.zMax; z++) {
       var r = Geo.tileRange(b, z);
-      for (x = r.x0; x <= r.x1; x++) for (y = r.y0; y <= r.y1; y++) { list.push(['sat', z, x, y]); if (z <= LABEL_MAXZ) list.push(['labels', z, x, y]); }
+      for (x = r.x0; x <= r.x1; x++) for (y = r.y0; y <= r.y1; y++) { list.push([TPL.sat, z, x, y]); if (z <= LABEL_MAXZ) list.push([lt, z, x, y]); }
     }
     return list;
   }
   function askDownload(b, plan, label) {
     if (!plan) { alert('Zone trop étendue pour un téléchargement hors-ligne. Zoomez sur la zone voulue.'); return; }
     if (!('caches' in window)) { alert("Le stockage hors-ligne n'est pas disponible sur ce navigateur."); return; }
-    var list = tileList(b, plan), nl = list.filter(function (x) { return x[0] === 'labels'; }).length;
-    var mo = Math.max(1, Math.round(((list.length - nl) * 20 + nl * 6) / 1024));
+    var list = tileList(b, plan), nl = list.filter(function (x) { return x[0] !== TPL.sat; }).length;
+    var mo = Math.max(1, Math.round(((list.length - nl) * 20 + nl * (C.labSrc === 'ign' ? 25 : 8)) / 1024));
     if (!confirm(label + '\n≈ ' + list.length + ' tuiles (satellite + noms de villes), ≈ ' + mo + ' Mo, zooms ' + plan.zMin + ' à ' + plan.zMax + '.\nÀ faire avec une bonne connexion. Continuer ?')) return;
     runDownload(list);
   }
@@ -645,7 +668,7 @@
     caches.open(TILE_CACHE).then(function (cache) {
       function worker() {
         if (dlAbort || idx >= N) return Promise.resolve();
-        var it = list[idx++], url = TPL[it[0]].replace('{z}', it[1]).replace('{x}', it[2]).replace('{y}', it[3]);
+        var it = list[idx++], url = it[0].replace('{z}', it[1]).replace('{x}', it[2]).replace('{y}', it[3]);
         return cache.match(url).then(function (hit) {
           if (hit) return;
           return fetch(url, { mode: 'cors' }).catch(function () { return fetch(url, { mode: 'no-cors' }); }).then(function (res) {
@@ -679,20 +702,21 @@
     var heads = document.querySelectorAll('[data-fold]');
     for (var i = 0; i < heads.length; i++) { var card = heads[i].closest('.card'); if (card) card.classList.toggle('closed', !!C.fold[heads[i].dataset.fold]); }
   }
+  function pointRow(p, i, tid) {
+    var warn = /proche|bord|hors/.test(p.how || '');
+    return '<li class="item"><div class="row"><div class="grow"><b>' + (i + 1) + '. ' + esc(p.client || '(client ?)') + '</b>' + (p.parcelle ? ' · ' + esc(p.parcelle) : (p.how === 'hors parcelle' ? ' · <span style="color:var(--red)">hors parcelle</span>' : '')) +
+      '<div class="muted">' + new Date(p.t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + (p.loc ? ' · ' + esc(p.loc) : '') + (p.ref ? ' · réf. ' + esc(p.ref) : '') + (p.prof ? ' · ' + esc(p.prof) : '') + ' · ± ' + fmtM(p.acc) + (p.fix ? ' · ' + esc(p.fix) : '') + '</div>' +
+      (warn ? '<div class="muted" style="color:var(--amber)">⚠ ' + esc(p.how) + '</div>' : '') +
+      (p.notes ? '<div class="muted">' + esc(p.notes) + '</div>' : '') + '</div>' +
+      '<button class="sec small" data-ed="' + tid + '|' + i + '" aria-label="Modifier">✎</button><button class="sec small" data-del="' + tid + '|' + i + '" aria-label="Supprimer">✕</button></div></li>';
+  }
   function ui() {
     var t = cur(), running = !!t;
     $('btnStart').classList.toggle('hide', running);
     $('runCtrl').classList.toggle('hide', !running);
     $('curPointsCard').classList.toggle('hide', !running || !t.points.length);
     if (running) {
-      $('curPoints').innerHTML = t.points.map(function (p, i) {
-        var warn = /proche|bord|hors/.test(p.how || '');
-        return '<li class="item"><div class="row"><div class="grow"><b>' + (i + 1) + '. ' + esc(p.client || '(client ?)') + '</b>' + (p.parcelle ? ' · ' + esc(p.parcelle) : (p.how === 'hors parcelle' ? ' · <span style="color:var(--red)">hors parcelle</span>' : '')) +
-          '<div class="muted">' + new Date(p.t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + (p.loc ? ' · ' + esc(p.loc) : '') + (p.ref ? ' · réf. ' + esc(p.ref) : '') + (p.prof ? ' · ' + esc(p.prof) : '') + ' · ± ' + fmtM(p.acc) + (p.fix ? ' · ' + esc(p.fix) : '') + '</div>' +
-          (warn ? '<div class="muted" style="color:var(--amber)">⚠ ' + esc(p.how) + '</div>' : '') +
-          (p.notes ? '<div class="muted">' + esc(p.notes) + '</div>' : '') + '</div>' +
-          '<button class="sec small" data-ed="' + i + '" aria-label="Modifier">✎</button><button class="sec small" data-del="' + i + '" aria-label="Supprimer">✕</button></div></li>';
-      }).reverse().join('');
+      $('curPoints').innerHTML = t.points.map(function (p, i) { return pointRow(p, i, t.id); }).reverse().join('');
     }
     var done = T.tournees.filter(function (x) { return x.end; });
     $('histEmpty').classList.toggle('hide', done.length > 0);
@@ -701,7 +725,8 @@
       var tags = Object.keys(cl).map(function (c) { return '<span class="tag">' + esc(c) + ' · ' + cl[c] + '</span>'; }).join(' ');
       return '<li class="item"><div><b>' + esc(fmtDate(x.start)) + '</b></div><div class="muted">' + fmtKm(x.dist) + ' km · ' + fmtDur(x.end - x.start) + ' · ' + x.points.length + ' prélèvement' + (x.points.length > 1 ? 's' : '') + '</div>' +
         (tags ? '<div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:4px">' + tags + '</div>' : '') +
-        '<div class="row wrap" style="margin-top:6px"><button class="sec small" data-view="' + x.id + '">Voir</button><button class="sec small" data-gpx="' + x.id + '">GPX</button><button class="sec small" data-csv="' + x.id + '">CSV</button><button class="sec small" data-rm="' + x.id + '">Supprimer</button></div></li>';
+        '<div class="row wrap" style="margin-top:6px"><button class="sec small" data-view="' + x.id + '">Voir</button><button class="' + (openHist[x.id] ? 'on ' : 'sec ') + 'small" data-hist="' + x.id + '">✎ Prélèvements (' + x.points.length + ')</button><button class="sec small" data-gpx="' + x.id + '">GPX</button><button class="sec small" data-csv="' + x.id + '">CSV</button><button class="sec small" data-rm="' + x.id + '">Supprimer</button></div>' +
+        (openHist[x.id] ? '<ul style="margin-top:8px">' + (x.points.length ? x.points.map(function (p, i) { return pointRow(p, i, x.id); }).join('') : '<li class="muted">Aucun prélèvement.</li>') + '</ul>' : '') + '</li>';
     }).join('');
     updateStats(); renderPList(); renderActiveText(); renderRemote(); refreshMap();
   }
@@ -715,7 +740,7 @@
   function xml(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function stamp(t) { var d = new Date(t.start); return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()); }
   function toGPX(t) {
-    var s = '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Suivi de tournée" xmlns="http://www.topografix.com/GPX/1/1">\n';
+    var s = '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Prelev.IO" xmlns="http://www.topografix.com/GPX/1/1">\n';
     t.points.forEach(function (p, i) {
       s += '<wpt lat="' + p.lat + '" lon="' + p.lon + '"><time>' + new Date(p.t).toISOString() + '</time><name>' + xml((p.ref || ('P' + (i + 1))) + ' ' + (p.client || '')) + '</name><desc>' +
         xml([p.client, p.parcelle, p.loc, p.prof, p.notes].filter(Boolean).join(' | ')) + '</desc></wpt>\n';
@@ -738,9 +763,13 @@
   $('btnStop').onclick = stopTournee;
   $('btnPoint').onclick = function () { unlockAudio(); quickAdd('btn'); };
   $('btnUndo').onclick = undoLast;
-  $('btnEditLast').onclick = function () { var t = cur(); openEdit(t ? t.points.length - 1 : -1); };
+  $('btnEditLast').onclick = function () { var t = cur(); openEdit(t ? t.points.length - 1 : -1, t && t.id); };
   $('btnSleep').onclick = sleepOn;
-  $('ptCancel').onclick = function () { $('ovPoint').classList.remove('on'); editIdx = -1; };
+  $('ptCancel').onclick = function () { $('ovPoint').classList.remove('on'); editRef = null; };
+  $('fPar').onchange = function () {
+    var q = parcelle(this.value); editPid = q ? q.id : '';
+    if (q) { $('fClient').value = q.client || ''; $('fParcelle').value = q.nom; $('fLocPt').value = q.loc || ''; }
+  };
   $('ptSave').onclick = saveEdit;
   $('lySatLab').onclick = function () { setLayer('satlab'); };
   $('lySat').onclick = function () { setLayer('sat'); };
@@ -771,6 +800,7 @@
   $('btnModule').onclick = function () { if (serialPort) closeModule().then(function () { setModInfo('Module déconnecté.'); }); else connectModule(); };
   $('linkSel').onchange = function () { C.link = this.value; saveC(); };
   $('baudSel').onchange = function () { C.baud = parseInt(this.value, 10) || 115200; saveC(); if (serialPort) setModInfo('Vitesse modifiée : déconnectez puis reconnectez le module.'); };
+  $('labSel').onchange = function () { C.labSrc = this.value; saveC(); setLayer(C.layer); };
   $('cfgFallback').onchange = function () { C.fallback = this.checked; saveC(); };
   // carte hors-ligne
   $('btnDl').onclick = function () { var b = dlBounds(); askDownload(b, Geo.planTiles(b, 10, 18, 3500), P.parcelles.length ? 'Zone des parcelles importées' : 'Zone actuellement affichée'); };
@@ -791,10 +821,11 @@
   document.body.addEventListener('click', function (e) {
     var b = e.target.closest('button'), d = b ? b.dataset : null;
     if (d) {
-      if (d.del !== undefined) return delPoint(+d.del);
-      if (d.ed !== undefined) return openEdit(+d.ed);
-      if (d.gpx) { var t = byId(d.gpx); if (t) download('tournee-' + stamp(t) + '.gpx', 'application/gpx+xml', toGPX(t)); return; }
-      if (d.csv) { var t2 = byId(d.csv); if (t2) download('prelevements-' + stamp(t2) + '.csv', 'text/csv;charset=utf-8', toCSV(t2)); return; }
+      if (d.del !== undefined) { var a = d.del.split('|'); return delPoint(+a[1], a[0]); }
+      if (d.ed !== undefined) { var a2 = d.ed.split('|'); return openEdit(+a2[1], a2[0]); }
+      if (d.hist) { openHist[d.hist] = !openHist[d.hist]; return ui(); }
+      if (d.gpx) { var t = byId(d.gpx); if (t) download('prelevio-tournee-' + stamp(t) + '.gpx', 'application/gpx+xml', toGPX(t)); return; }
+      if (d.csv) { var t2 = byId(d.csv); if (t2) download('prelevio-prelevements-' + stamp(t2) + '.csv', 'text/csv;charset=utf-8', toCSV(t2)); return; }
       if (d.rm) { var t3 = byId(d.rm); if (t3 && confirm('Supprimer cette tournée définitivement ?')) { T.tournees = T.tournees.filter(function (x) { return x !== t3; }); if (viewId === d.rm) viewId = ''; saveT(); ui(); } return; }
       if (d.view) { viewId = d.view; follow = false; $('btnFollow').classList.remove('on'); refreshMap(); fitAll(); document.getElementById('map').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
       if (d.pz) { var pz = parcelle(d.pz); if (pz) { follow = false; $('btnFollow').classList.remove('on'); map.fitBounds([[pz.bbox[1], pz.bbox[0]], [pz.bbox[3], pz.bbox[2]]], { padding: [40, 40], maxZoom: 18 }); document.getElementById('map').scrollIntoView({ behavior: 'smooth', block: 'center' }); } return; }
