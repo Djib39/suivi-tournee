@@ -780,7 +780,7 @@
       var fn = fieldName(x), fc = (x.points.filter(function (p) { return p.client; })[0] || {}).client || x.pclient || '';
       return '<li class="item"><div><b>' + (fn ? esc(fn) + (fc ? ' · ' + esc(fc) : '') : 'Champ sans parcelle') + '</b></div><div class="muted">' + esc(fmtDate(x.start)) + ' · ' + fmtKm(x.dist) + ' km · ' + fmtDur(x.end - x.start) + ' · ' + x.points.length + ' prélèvement' + (x.points.length > 1 ? 's' : '') + '</div>' +
         (tags ? '<div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:4px">' + tags + '</div>' : '') +
-        '<div class="row wrap" style="margin-top:6px"><button class="sec small" data-view="' + x.id + '">Voir</button><button class="' + (openHist[x.id] ? 'on ' : 'sec ') + 'small" data-hist="' + x.id + '">✎ Prélèvements (' + x.points.length + ')</button><button class="sec small" data-gpx="' + x.id + '">GPX</button><button class="sec small" data-csv="' + x.id + '">CSV</button><button class="sec small" data-rm="' + x.id + '">Supprimer</button></div>' +
+        '<div class="row wrap" style="margin-top:6px"><button class="sec small" data-view="' + x.id + '">Voir</button><button class="' + (openHist[x.id] ? 'on ' : 'sec ') + 'small" data-hist="' + x.id + '">✎ Prélèvements (' + x.points.length + ')</button><button class="sec small" data-gpx="' + x.id + '">GPX</button><button class="sec small" data-csv="' + x.id + '">CSV</button><button class="sec small" data-pdf="' + x.id + '">PDF</button><button class="sec small" data-rm="' + x.id + '">Supprimer</button></div>' +
         (openHist[x.id] ? '<ul style="margin-top:8px">' + (x.points.length ? x.points.map(function (p, i) { return pointRow(p, i, x.id); }).join('') : '<li class="muted">Aucun prélèvement.</li>') + '</ul>' : '') + '</li>';
     }).join('');
     updateStats(); renderPList(); renderActiveText(); renderRemote(); refreshMap();
@@ -821,6 +821,32 @@
       rows.push([i + 1, new Date(p.t).toISOString(), p.client, p.parcelle, p.loc, p.ref, p.prof, p.lat, p.lon, p.acc, p.how, p.gnss === 'module' ? 'module GNSS' : (p.gnss ? 'téléphone' : ''), p.fix, p.sats || '', p.notes]);
     });
     return '﻿' + rows.map(function (r) { return r.map(csvc).join(';'); }).join('\r\n');
+  }
+
+  // parcelle du champ : la plus fréquente parmi les points, sinon celle du démarrage (par nom)
+  function fieldParcel(t) {
+    var cnt = {}, best = '', n = 0;
+    t.points.forEach(function (p) { if (p.pid) { cnt[p.pid] = (cnt[p.pid] || 0) + 1; if (cnt[p.pid] > n) { n = cnt[p.pid]; best = p.pid; } } });
+    if (best && parcelle(best)) return parcelle(best);
+    var nm = fieldName(t);
+    for (var i = 0; i < P.parcelles.length; i++) if (nm && P.parcelles[i].nom === nm) return P.parcelles[i];
+    return null;
+  }
+  var pdfBusy = false;
+  function makePdf(t, btn) {
+    if (pdfBusy) return;
+    if (!window.Report || !(window.jspdf && window.jspdf.jsPDF)) { toast('Module PDF indisponible : rechargez l’appli', 3500); return; }
+    pdfBusy = true; var lab = btn ? btn.textContent : ''; if (btn) { btn.disabled = true; btn.textContent = '…'; }
+    toast('Création du PDF…', 2500);
+    var pc = fieldParcel(t), cl = pc ? pc.client : (t.points.filter(function (p) { return p.client; })[0] || {}).client || t.pclient || '';
+    var lc = pc ? pc.loc : (t.points.filter(function (p) { return p.loc; })[0] || {}).loc || '';
+    Report.build({ tour: t, parcel: pc, name: fieldName(t), client: cl, loc: lc }).then(function (r) {
+      var blob = r.doc.output('blob'), url = URL.createObjectURL(blob), a = document.createElement('a');
+      a.href = url; a.download = fileBase(t) + '.pdf'; document.body.appendChild(a); a.click();
+      setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 1500);
+      toast(r.ok ? 'PDF créé' : 'PDF créé sans fond satellite (connexion nécessaire)', 3500);
+    }).catch(function (e) { toast('Échec du PDF : ' + (e && e.message || e), 4000); })
+      .then(function () { pdfBusy = false; if (btn) { btn.disabled = false; btn.textContent = lab; } });
   }
 
   // ================= Événements =================
@@ -893,6 +919,7 @@
       if (d.hist) { openHist[d.hist] = !openHist[d.hist]; return ui(); }
       if (d.gpx) { var t = byId(d.gpx); if (t) download(fileBase(t) + '.gpx', 'application/gpx+xml', toGPX(t)); return; }
       if (d.csv) { var t2 = byId(d.csv); if (t2) download(fileBase(t2) + '.csv', 'text/csv;charset=utf-8', toCSV(t2)); return; }
+      if (d.pdf) { var t4 = byId(d.pdf); if (t4) makePdf(t4, b); return; }
       if (d.rm) { var t3 = byId(d.rm); if (t3 && confirm('Supprimer ce champ définitivement ?')) { T.tournees = T.tournees.filter(function (x) { return x !== t3; }); if (viewId === d.rm) viewId = ''; saveT(); ui(); } return; }
       if (d.view) { viewId = d.view; follow = false; $('btnFollow').classList.remove('on'); refreshMap(); fitAll(); document.getElementById('map').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
       if (d.pz) { var pz = parcelle(d.pz); if (pz) { follow = false; $('btnFollow').classList.remove('on'); map.fitBounds([[pz.bbox[1], pz.bbox[0]], [pz.bbox[3], pz.bbox[2]]], { padding: [40, 40], maxZoom: 18 }); document.getElementById('map').scrollIntoView({ behavior: 'smooth', block: 'center' }); } return; }

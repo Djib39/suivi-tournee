@@ -15,3 +15,4 @@ Les données restent sur le téléphone. Exportez en GPX/CSV après chaque tourn
 - Télécommande : réglages > « Définir la touche Démarrer / arrêter le champ ». Un 1er appui démarre ; pour arrêter, 2 appuis (anti-erreur).
 - Liste des parcelles triée par proximité GPS en temps réel (réglable : ordre du fichier ou A→Z).
 - Fichiers exportés : AAAA-MM-JJ_HHhMM_NomParcelle.csv / .gpx
+- PDF preuve client : historique > bouton PDF (nom de parcelle en haut, date/heure, image satellite avec tracé et points numérotés, tableau n°/GPS/profondeur/notes). Nécessite du réseau (ou des tuiles déjà en cache) pour le fond satellite.

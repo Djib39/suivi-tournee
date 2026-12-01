@@ -1,9 +1,9 @@
 /* Service worker : coquille de l'appli + tuiles cartographiques IGN en cache. */
-var VER = 'v4';
+var VER = 'v5';
 var SHELL = 'shell-' + VER;
 var TILES = 'tiles-v1';
 var FILES = [
-  './', './index.html', './app.js', './geo.js', './nmea.js', './style.css', './manifest.webmanifest',
+  './', './index.html', './app.js', './geo.js', './nmea.js', './report.js', './vendor/jspdf.umd.min.js', './style.css', './manifest.webmanifest',
   './leaflet/leaflet.js', './leaflet/leaflet.css',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'
 ];
