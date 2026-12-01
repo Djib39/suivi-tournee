@@ -86,7 +86,7 @@
   </section>
 
   <section class="card" id="ctrl">
-    <button class="big" id="btnStart">▶ Démarrer la tournée</button>
+    <button class="big" id="btnStart">▶ Démarrer le champ</button>
     <div id="runCtrl" class="hide" style="display:grid;gap:8px">
       <button class="big" id="btnPoint" style="background:var(--amber);color:#000">📍 Prélèvement ici</button>
       <div class="row">
@@ -95,7 +95,7 @@
       </div>
       <div class="row">
         <button class="sec grow" id="btnSleep">🌙 Veille noire</button>
-        <button class="sec grow" id="btnStop">⏹ Terminer</button>
+        <button class="sec grow" id="btnStop">⏹ Terminer le champ</button>
       </div>
       <div class="muted" id="remoteState"></div>
     </div>
@@ -114,6 +114,9 @@
       <div class="filters" id="filters">
         <select id="fLoc" aria-label="Localité"><option value="">Toutes les localités</option></select>
         <select id="fCli" aria-label="Client"><option value="">Tous les clients</option></select>
+        <select id="fSort" class="full" aria-label="Tri">
+          <option value="near">📍 Tri : plus proches de ma position GPS</option><option value="orig">Tri : ordre du fichier</option><option value="alpha">Tri : nom (A → Z)</option>
+        </select>
         <select id="fStat" aria-label="Statut">
           <option value="">À faire + faites</option><option value="todo">À faire</option><option value="done">Faites</option>
         </select>
@@ -135,7 +138,7 @@
   </section>
 
   <section class="card hide" id="curPointsCard">
-    <div class="foldhead" data-fold="pts"><h2 class="grow">Prélèvements de la tournée</h2><span class="chev">▾</span></div>
+    <div class="foldhead" data-fold="pts"><h2 class="grow">Prélèvements du champ</h2><span class="chev">▾</span></div>
     <div class="foldbody"><ul id="curPoints"></ul></div>
   </section>
 
@@ -143,16 +146,19 @@
     <details>
       <summary>🎮 Télécommande et réglages</summary>
       <div class="muted" style="margin:6px 0">
-        Fonctionne avec une télécommande Bluetooth type clicker de présentation (touches Page suivante / précédente),
+        Fonctionne avec une télécommande Bluetooth type clicker de présentation (Page suivante / précédente, et une touche libre pour démarrer ou arrêter le champ),
         un bouton de casque ou d'écouteurs filaires (lecture/pause), ou tout clavier Bluetooth.
         L'écran doit rester allumé : utilisez la « veille noire » pour économiser la batterie.
       </div>
       <div class="row wrap">
         <button class="small sec" id="btnLearnAdd">Définir la touche « Prélèvement »</button>
+        <button class="small sec" id="btnLearnToggle">Définir la touche « Démarrer / arrêter le champ »</button>
         <button class="small sec" id="btnLearnUndo">Définir la touche « Annuler »</button>
         <button class="small sec" id="btnKeyReset">Réinitialiser</button>
       </div>
       <div class="muted" id="keyInfo" style="margin:6px 0"></div>
+      <label class="chk"><input type="checkbox" id="cfgAddStarts"> La touche « Prélèvement » démarre aussi le champ quand aucun champ n'est en cours (télécommande à 2 boutons)</label>
+      <label class="chk"><input type="checkbox" id="cfgProx"> Trier les parcelles par proximité : GPS du téléphone actif entre deux champs (consomme un peu plus de batterie)</label>
       <label class="chk"><input type="checkbox" id="cfgMedia"> Mode média (boutons casque / télécommande média, via un son silencieux)</label>
       <label class="chk"><input type="checkbox" id="cfgBeep"> Bip sonore à chaque prélèvement</label>
       <label class="chk"><input type="checkbox" id="cfgVoice"> Annonce vocale (« prélèvement 3 »)</label>
@@ -167,10 +173,10 @@
   </section>
 
   <section class="card">
-    <div class="foldhead" data-fold="hist"><h2 class="grow">Historique</h2><span class="chev">▾</span></div>
+    <div class="foldhead" data-fold="hist"><h2 class="grow">Historique des champs</h2><span class="chev">▾</span></div>
     <div class="foldbody">
       <ul id="history"></ul>
-      <div class="muted" id="histEmpty">Aucune tournée enregistrée.</div>
+      <div class="muted" id="histEmpty">Aucun champ enregistré.</div>
     </div>
   </section>
 

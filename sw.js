@@ -1,5 +1,5 @@
 /* Service worker : coquille de l'appli + tuiles cartographiques IGN en cache. */
-var VER = 'v3';
+var VER = 'v4';
 var SHELL = 'shell-' + VER;
 var TILES = 'tiles-v1';
 var FILES = [

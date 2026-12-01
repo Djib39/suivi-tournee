@@ -9,3 +9,9 @@ PRELEV.IO – installation
    Le module doit sortir des trames NMEA (GGA, idéalement GST) ; liaison Bluetooth SPP ou USB-série.
    Sans module, ou s'il se tait 8 s, l'appli bascule sur le GPS du téléphone.
 Les données restent sur le téléphone. Exportez en GPX/CSV après chaque tournée.
+
+--- Version « un champ = un suivi » ---
+- Bouton « Démarrer le champ » : lancez-le en arrivant dans la parcelle, faites vos 1 à 8 prélèvements, puis « Terminer le champ ».
+- Télécommande : réglages > « Définir la touche Démarrer / arrêter le champ ». Un 1er appui démarre ; pour arrêter, 2 appuis (anti-erreur).
+- Liste des parcelles triée par proximité GPS en temps réel (réglable : ordre du fichier ou A→Z).
+- Fichiers exportés : AAAA-MM-JJ_HHhMM_NomParcelle.csv / .gpx

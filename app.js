@@ -16,6 +16,7 @@
   var NEAR_M = 30;                                          // tolérance « proche d'une parcelle »
   var SPP = '00001101-0000-1000-8000-00805f9b34fb';
   var DEFAULT_ADD = ['Enter', 'NumpadEnter', 'PageDown', 'ArrowRight', 'ArrowDown', 'MediaTrackNext', 'MediaPlayPause', 'AudioVolumeUp', 'VolumeUp'];
+  var DEFAULT_TOGGLE = ['KeyB', 'Period', 'F5', 'MediaStop'];
   var DEFAULT_UNDO = ['PageUp', 'ArrowLeft', 'ArrowUp', 'MediaTrackPrevious', 'AudioVolumeDown', 'VolumeDown'];
   var TILE_CACHE = 'tiles-v1';
 
@@ -24,12 +25,12 @@
   var P = { parcelles: [], activeManual: '', importedAt: 0 };
   var C = {
     v: 2, layer: 'satlab', labels: true, beep: true, voice: true, vib: true, media: true, keyAdd: '', keyUndo: '',
-    source: 'phone', labSrc: 'esri', link: 'bt', baud: 115200, fallback: true, fold: {}, filt: { loc: '', cli: '', stat: '', q: '' }
+    source: 'phone', labSrc: 'esri', sort: 'near', prox: true, keyToggle: '', addStarts: false, link: 'bt', baud: 115200, fallback: true, fold: {}, filt: { loc: '', cli: '', stat: '', q: '' }
   };
   var viewId = '', follow = true, learn = '', editRef = null, editPid = '', openHist = {};
   var watchId = null, lastPos = null, lastFixAt = 0, wakeLock = null, actx = null, sil = null;
   var here = null, autoPid = '', candPid = '', candN = 0;
-  var lastAdd = 0, saveTimer = null, dlAbort = false, deferredInstall = null;
+  var lastAdd = 0, lastToggle = 0, stopArm = 0, lastSortAt = 0, lastListAt = 0, lastOrder = '', dists = {}, saveTimer = null, dlAbort = false, deferredInstall = null;
   // module GNSS
   var serialPort = null, serialReader = null, nmeaFeed = Nmea.createFeed(), gst = null, modLast = 0, modSince = 0, lastModProc = 0, lastModInfo = 0, autoTrying = false;
   var modStats = { n: 0, bad: 0 };
@@ -225,7 +226,7 @@
     drawPoints(t); restyle();
     var vb = !cur() && viewId && byId(viewId);
     $('viewBanner').classList.toggle('hide', !vb);
-    if (vb) $('viewTxt').textContent = 'Affichage : tournée du ' + fmtDate(vb.start);
+    if (vb) $('viewTxt').textContent = 'Affichage : champ du ' + fmtDate(vb.start);
   }
   function fitBoundsOf(list) {
     var b = []; list.forEach(function (p) { b.push([p.bbox[1], p.bbox[0]], [p.bbox[3], p.bbox[2]]); });
@@ -257,7 +258,7 @@
   }
   function stopPhoneWatch() { if (watchId != null) { try { navigator.geolocation.clearWatch(watchId); } catch (e) {} watchId = null; } }
   function resetPos() {
-    lastPos = null; here = null; setGps('', 'GPS inactif');
+    lastPos = null; here = null; dists = {}; setGps('', 'GPS inactif'); if (typeof renderPList === 'function') renderPList();
     if (map.hasLayer(posDot)) { map.removeLayer(posDot); map.removeLayer(posAcc); }
     renderActiveText(); restyle();
   }
@@ -302,6 +303,12 @@
     here = P.parcelles.length ? Geo.locate(P.parcelles, f.lon, f.lat, NEAR_M) : null;
     trackHere();
     renderActiveText();
+    var nowMs = Date.now();
+    if (P.parcelles.length && C.sort === 'near' && nowMs - lastSortAt > 2000) {
+      lastSortAt = nowMs; computeDists();
+      var ord = orderedList(P.parcelles.filter(passes)).map(function (p) { return p.id; }).join(',');
+      if (ord !== lastOrder || nowMs - lastListAt > 5000) renderPList();
+    }
     updateStats();
   }
   function trk(p) { return { t: p.t, lat: +p.lat.toFixed(7), lon: +p.lon.toFixed(7), acc: +p.acc.toFixed(2) }; }
@@ -395,23 +402,43 @@
     });
   }
 
-  // ================= Tournée =================
+  // ================= Champ (une session = un champ) =================
+  function needPhoneWatch() { return !!cur() || (C.source === 'phone' && C.prox && C.sort === 'near' && P.parcelles.length > 0); }
+  function applyProx() {                                              // GPS du téléphone actif entre deux champs pour trier par proximité
+    if (C.source !== 'phone') return;
+    if (needPhoneWatch()) startWatch(); else if (!cur()) { stopPhoneWatch(); resetPos(); }
+  }
   function startTournee() {
     unlockAudio();
     if (C.source === 'phone' && !startWatch()) return;
-    var t = { id: 't' + Date.now(), start: Date.now(), end: null, track: [], points: [], dist: 0 };
-    T.tournees.unshift(t); T.current = t.id; viewId = ''; follow = true; $('btnFollow').classList.add('on');
+    var inside = here && here.how === 'dedans' ? here.p : null;
+    var t = { id: 't' + Date.now(), start: Date.now(), end: null, track: [], points: [], dist: 0, pname: inside ? inside.nom : '', pclient: inside ? inside.client : '' };
+    T.tournees.unshift(t); T.current = t.id; viewId = ''; follow = true; stopArm = 0; $('btnFollow').classList.add('on');
     saveT(); wake(); startMedia(); positioning();
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
     ui();
   }
-  function stopTournee() {
+  function stopTournee(skipConfirm) {
     var t = cur(); if (!t) return;
-    if (!confirm('Terminer la tournée ?')) return;
-    t.end = Date.now(); T.current = null; saveT();
-    sleepOff(); stopPhoneWatch(); unwake(); stopMedia(); autoPid = ''; candPid = '';
-    if (!(C.source === 'module' && serialPort)) resetPos();
+    if (!skipConfirm && !confirm('Terminer le champ ?')) return;
+    if (!t.pname && here && here.how === 'dedans') { t.pname = here.p.nom; t.pclient = here.p.client; }
+    t.end = Date.now(); T.current = null; stopArm = 0; saveT();
+    sleepOff(); unwake(); autoPid = ''; candPid = '';
+    if (!needPhoneWatch()) stopPhoneWatch();
+    if (!(C.source === 'module' && serialPort) && !needPhoneWatch()) resetPos();
     ui(); fitAll();
+  }
+  // bouton / touche de télécommande : démarre le champ, ou l'arrête après un 2e appui (anti-erreur)
+  function toggleField() {
+    var now = Date.now(); if (now - lastToggle < 1000) return; lastToggle = now;
+    unlockAudio();
+    if (!cur()) {
+      startTournee();
+      if (cur()) { feedback('ok'); say('Champ démarré' + (here && here.how === 'dedans' ? ', ' + here.p.nom : '')); toast('Champ démarré', 1800); }
+      return;
+    }
+    if (stopArm && now - stopArm < 3500) { stopTournee(true); feedback('ok'); say('Champ terminé'); toast('Champ terminé', 2000); return; }
+    stopArm = now; feedback('warn'); say('Appuyez encore pour terminer le champ'); toast('Appuyez encore pour terminer le champ', 3200);
   }
 
   // ================= Prélèvements =================
@@ -489,25 +516,34 @@
   // ================= Télécommande =================
   function keyIs(e, k) { return k && (e.code === k || e.key === k); }
   function isAdd(e) { return C.keyAdd ? keyIs(e, C.keyAdd) : DEFAULT_ADD.some(function (k) { return keyIs(e, k); }); }
+  function isToggle(e) { return C.keyToggle ? keyIs(e, C.keyToggle) : DEFAULT_TOGGLE.some(function (k) { return keyIs(e, k); }); }
   function isUndo(e) { return C.keyUndo ? keyIs(e, C.keyUndo) : DEFAULT_UNDO.some(function (k) { return keyIs(e, k); }); }
   document.addEventListener('keydown', function (e) {
     if (learn) {
       e.preventDefault();
       var k = (e.code && e.code !== 'Unidentified') ? e.code : e.key;
-      if (learn === 'add') C.keyAdd = k; else C.keyUndo = k;
+      if (learn === 'add') C.keyAdd = k; else if (learn === 'toggle') C.keyToggle = k; else C.keyUndo = k;
       learn = ''; saveC(); renderKeys(); toast('Touche enregistrée : ' + k, 2500); return;
     }
-    if (!cur() || sheetOpen()) return;
+    if (sheetOpen()) return;
     var tg = e.target && e.target.tagName;
     if (tg === 'INPUT' || tg === 'TEXTAREA' || tg === 'SELECT') return;
+    if (isToggle(e)) {
+      e.preventDefault(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+      if (!e.repeat) toggleField(); return;
+    }
     var add = isAdd(e), und = !add && isUndo(e);
+    if (!cur()) {
+      if (add && C.addStarts) { e.preventDefault(); if (!e.repeat) toggleField(); }
+      return;
+    }
     if (!add && !und) return;
     e.preventDefault();
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     if (e.repeat) return;
     if (add) quickAdd('key'); else undoLast();
   }, true);
-  document.addEventListener('keyup', function (e) { if (cur() && !sheetOpen() && (isAdd(e) || isUndo(e))) e.preventDefault(); }, true);
+  document.addEventListener('keyup', function (e) { if (!sheetOpen() && (isToggle(e) || (cur() && (isAdd(e) || isUndo(e))))) { var tg = e.target && e.target.tagName; if (tg !== 'INPUT' && tg !== 'TEXTAREA' && tg !== 'SELECT') e.preventDefault(); } }, true);
 
   function silenceUrl() {
     var rate = 8000, n = rate, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
@@ -524,14 +560,15 @@
     } catch (e) {}
     if ('mediaSession' in navigator) {
       try {
-        navigator.mediaSession.metadata = new MediaMetadata({ title: 'Tournée en cours', artist: 'Prelev.IO', album: 'Prélèvements' });
+        navigator.mediaSession.metadata = new MediaMetadata({ title: 'Prelev.IO', artist: 'Suivi de champ', album: 'Prélèvements' });
         navigator.mediaSession.playbackState = 'playing';
         var add = function () {
-          quickAdd('media');
+          if (cur()) quickAdd('media'); else if (C.addStarts) toggleField();
           try { if (sil && sil.paused) sil.play().catch(function () {}); navigator.mediaSession.playbackState = 'playing'; } catch (e) {}
         };
         ['nexttrack', 'play', 'pause'].forEach(function (a) { try { navigator.mediaSession.setActionHandler(a, add); } catch (e) {} });
-        try { navigator.mediaSession.setActionHandler('previoustrack', undoLast); } catch (e) {}
+        try { navigator.mediaSession.setActionHandler('previoustrack', function () { undoLast(); }); } catch (e) {}
+        try { navigator.mediaSession.setActionHandler('stop', function () { toggleField(); }); } catch (e) {}
       } catch (e) {}
     }
     renderRemote();
@@ -539,16 +576,17 @@
   function stopMedia() {
     try { if (sil) sil.pause(); } catch (e) {}
     if ('mediaSession' in navigator) {
-      try { navigator.mediaSession.playbackState = 'none'; ['nexttrack', 'play', 'pause', 'previoustrack'].forEach(function (a) { navigator.mediaSession.setActionHandler(a, null); }); } catch (e) {}
+      try { navigator.mediaSession.playbackState = 'none'; ['nexttrack', 'play', 'pause', 'previoustrack', 'stop'].forEach(function (a) { navigator.mediaSession.setActionHandler(a, null); }); } catch (e) {}
     }
     renderRemote();
   }
   function renderKeys() {
     $('keyInfo').textContent = 'Prélèvement : ' + (C.keyAdd || 'Entrée, Page suivante, ↓, →, média suivant/lecture')
-      + ' · Annuler : ' + (C.keyUndo || 'Page précédente, ↑, ←, média précédent');
+      + ' · Annuler : ' + (C.keyUndo || 'Page précédente, ↑, ←, média précédent')
+      + ' · Démarrer/arrêter le champ : ' + (C.keyToggle || 'B, point, F5, média stop');
   }
   function renderRemote() {
-    $('remoteState').textContent = cur() ? ('Télécommande : ' + (C.keyAdd ? C.keyAdd : 'touches par défaut') + (C.media ? ' · mode média actif' : '')) : '';
+    $('remoteState').textContent = cur() ? ('Télécommande : ' + (C.keyAdd ? C.keyAdd : 'touches par défaut') + (C.media ? ' · mode média actif' : '')) + ' · 2 appuis sur la touche « champ » pour terminer' : '';
   }
 
   // ================= Veille noire =================
@@ -576,7 +614,7 @@
       if (replace) { P.parcelles = all; P.importedAt = Date.now(); C.filt = { loc: '', cli: '', stat: '', q: '' }; saveC(); }
       else P.parcelles = P.parcelles.concat(all);
       P.activeManual = ''; autoPid = ''; candPid = ''; candN = 0; here = lastPos ? Geo.locate(P.parcelles, lastPos.lon, lastPos.lat, NEAR_M) : null;
-      saveP(); drawParcelles(); renderActiveOpts(); renderActiveText(); renderFilters(); renderPList(); fitAll();
+      saveP(); drawParcelles(); renderActiveOpts(); renderActiveText(); renderFilters(); computeDists(); renderPList(); fitAll(); applyProx();
       toast(all.length + ' parcelle' + (all.length > 1 ? 's' : '') + ' importée' + (all.length > 1 ? 's' : ''), 3000);
       if (warns.length) showWarn(warns.join(' '));
     });
@@ -593,17 +631,33 @@
     C.filt.loc = fillSel('fLoc', locs, 'Toutes les localités (' + locs.length + ')', C.filt.loc);
     C.filt.cli = fillSel('fCli', clis, 'Tous les clients (' + clis.length + ')', C.filt.cli);
     $('fLoc').classList.toggle('hide', !locs.length);
-    $('fStat').value = C.filt.stat || ''; $('fQ').value = C.filt.q || '';
+    $('fStat').value = C.filt.stat || ''; $('fSort').value = C.sort || 'near'; $('fQ').value = C.filt.q || '';
     $('filters').classList.toggle('hide', !P.parcelles.length);
+  }
+  function fmtDist(d) { return d <= 0 ? 'dans la parcelle' : d < 1000 ? 'à ' + Math.round(d) + ' m' : 'à ' + (d / 1000).toFixed(1).replace('.', ',') + ' km'; }
+  function computeDists() {
+    dists = {}; if (!lastPos) return;
+    P.parcelles.forEach(function (p) { dists[p.id] = Geo.contains(p, lastPos.lon, lastPos.lat) ? 0 : Geo.edgeDist(p, lastPos.lon, lastPos.lat); });
+  }
+  // « à faire » d'abord, puis les plus proches de la position GPS actuelle
+  function orderedList(list) {
+    if (C.sort === 'alpha') return list.slice().sort(function (a, b) { return a.nom.localeCompare(b.nom, 'fr', { numeric: true }); });
+    if (C.sort === 'near' && lastPos && Object.keys(dists).length) {
+      return list.map(function (p, i) { return { p: p, i: i, d: dists[p.id] === undefined ? 1e12 : dists[p.id], done: doneCount(p.id) > 0 ? 1 : 0 }; })
+        .sort(function (a, b) { return a.done - b.done || a.d - b.d || a.i - b.i; }).map(function (x) { return x.p; });
+    }
+    return list;
   }
   function renderPList() {
     $('pEmpty').classList.toggle('hide', P.parcelles.length > 0);
-    var shown = P.parcelles.filter(passes), act = activeId();
+    var shown = orderedList(P.parcelles.filter(passes)), act = activeId(), near = C.sort === 'near' && lastPos && Object.keys(dists).length > 0;
+    lastOrder = shown.map(function (p) { return p.id; }).join(','); lastListAt = Date.now();
     $('pCount').textContent = P.parcelles.length ? '(' + (shown.length === P.parcelles.length ? shown.length : shown.length + ' / ' + P.parcelles.length) + ')' : '';
-    $('pList').innerHTML = shown.map(function (p) {
-      var n = doneCount(p.id), ha = Geo.areaHa(p.geom), forced = P.activeManual === p.id;
+    $('pList').innerHTML = shown.map(function (p, idx) {
+      var n = doneCount(p.id), ha = Geo.areaHa(p.geom), forced = P.activeManual === p.id, d = near ? dists[p.id] : undefined;
       return '<li class="item' + (p.id === act ? ' act' : '') + '"><div class="row"><div class="grow"><b>' + esc(p.nom) + '</b>' +
         (p.client ? ' · ' + esc(p.client) : '') + '<div class="muted">' + (p.loc ? esc(p.loc) + ' · ' : '') + (ha ? ha.toFixed(2).replace('.', ',') + ' ha' : 'point') + '</div>' +
+        (d !== undefined ? '<span class="tag' + (d === 0 ? ' ok' : '') + '">📍 ' + (idx === 0 && !n ? 'plus proche · ' : '') + fmtDist(d) + '</span> ' : '') +
         (n ? '<span class="tag ok">' + n + ' prélèvement' + (n > 1 ? 's' : '') + '</span> ' : '') + (forced ? '<span class="tag">forcée</span>' : '') + '</div>' +
         '<button class="sec small" data-pz="' + esc(p.id) + '" aria-label="Zoom">🎯</button>' +
         '<button class="' + (forced ? 'on ' : 'sec ') + 'small" data-pf="' + esc(p.id) + '" aria-label="Forcer">📌</button>' +
@@ -620,7 +674,7 @@
     var forced = P.activeManual ? parcelle(P.activeManual) : null, txt, sub = '';
     if (!P.parcelles.length) { txt = '— aucune parcelle importée'; sub = 'Les prélèvements reprendront le dernier client saisi.'; }
     else if (forced) { txt = forced.nom + (forced.client ? ' · ' + forced.client : ''); sub = 'Rattachement forcé à la main (repasser sur « Auto » pour suivre la position).'; }
-    else if (!lastPos) { txt = '— position inconnue'; sub = 'Démarrez la tournée ou connectez le module GNSS pour détecter la parcelle.'; }
+    else if (!lastPos) { txt = '— position inconnue'; sub = 'Démarrez le champ ou connectez le module GNSS pour détecter la parcelle.'; }
     else if (here && here.how === 'dedans') {
       txt = here.p.nom + (here.p.client ? ' · ' + here.p.client : '');
       sub = (here.p.loc ? here.p.loc + ' · ' : '') + 'dans la parcelle, bord à ' + fmtM(here.edge) + (lastPos.acc > here.edge ? ' ⚠ précision insuffisante près du bord' : '');
@@ -723,7 +777,8 @@
     $('history').innerHTML = done.map(function (x) {
       var cl = {}; x.points.forEach(function (p) { var k = p.client || '(client ?)'; cl[k] = (cl[k] || 0) + 1; });
       var tags = Object.keys(cl).map(function (c) { return '<span class="tag">' + esc(c) + ' · ' + cl[c] + '</span>'; }).join(' ');
-      return '<li class="item"><div><b>' + esc(fmtDate(x.start)) + '</b></div><div class="muted">' + fmtKm(x.dist) + ' km · ' + fmtDur(x.end - x.start) + ' · ' + x.points.length + ' prélèvement' + (x.points.length > 1 ? 's' : '') + '</div>' +
+      var fn = fieldName(x), fc = (x.points.filter(function (p) { return p.client; })[0] || {}).client || x.pclient || '';
+      return '<li class="item"><div><b>' + (fn ? esc(fn) + (fc ? ' · ' + esc(fc) : '') : 'Champ sans parcelle') + '</b></div><div class="muted">' + esc(fmtDate(x.start)) + ' · ' + fmtKm(x.dist) + ' km · ' + fmtDur(x.end - x.start) + ' · ' + x.points.length + ' prélèvement' + (x.points.length > 1 ? 's' : '') + '</div>' +
         (tags ? '<div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:4px">' + tags + '</div>' : '') +
         '<div class="row wrap" style="margin-top:6px"><button class="sec small" data-view="' + x.id + '">Voir</button><button class="' + (openHist[x.id] ? 'on ' : 'sec ') + 'small" data-hist="' + x.id + '">✎ Prélèvements (' + x.points.length + ')</button><button class="sec small" data-gpx="' + x.id + '">GPX</button><button class="sec small" data-csv="' + x.id + '">CSV</button><button class="sec small" data-rm="' + x.id + '">Supprimer</button></div>' +
         (openHist[x.id] ? '<ul style="margin-top:8px">' + (x.points.length ? x.points.map(function (p, i) { return pointRow(p, i, x.id); }).join('') : '<li class="muted">Aucun prélèvement.</li>') + '</ul>' : '') + '</li>';
@@ -738,6 +793,16 @@
     setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 1500);
   }
   function xml(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function fieldName(t) {
+    var cnt = {}, best = '', n = 0;
+    t.points.forEach(function (p) { if (p.parcelle) { cnt[p.parcelle] = (cnt[p.parcelle] || 0) + 1; if (cnt[p.parcelle] > n) { n = cnt[p.parcelle]; best = p.parcelle; } } });
+    return best || t.pname || '';
+  }
+  function slug(s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40); }
+  function fileBase(t) {
+    var d = new Date(t.start);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '_' + pad(d.getHours()) + 'h' + pad(d.getMinutes()) + '_' + (slug(fieldName(t)) || 'sans-parcelle');
+  }
   function stamp(t) { var d = new Date(t.start); return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()); }
   function toGPX(t) {
     var s = '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Prelev.IO" xmlns="http://www.topografix.com/GPX/1/1">\n';
@@ -745,7 +810,7 @@
       s += '<wpt lat="' + p.lat + '" lon="' + p.lon + '"><time>' + new Date(p.t).toISOString() + '</time><name>' + xml((p.ref || ('P' + (i + 1))) + ' ' + (p.client || '')) + '</name><desc>' +
         xml([p.client, p.parcelle, p.loc, p.prof, p.notes].filter(Boolean).join(' | ')) + '</desc></wpt>\n';
     });
-    s += '<trk><name>Tournée ' + xml(fmtDate(t.start)) + '</name><trkseg>\n';
+    s += '<trk><name>Champ ' + xml(fieldName(t) || 'sans parcelle') + ' ' + xml(fmtDate(t.start)) + '</name><trkseg>\n';
     t.track.forEach(function (p) { s += '<trkpt lat="' + p.lat + '" lon="' + p.lon + '"><time>' + new Date(p.t).toISOString() + '</time></trkpt>\n'; });
     return s + '</trkseg></trk>\n</gpx>\n';
   }
@@ -759,8 +824,8 @@
   }
 
   // ================= Événements =================
-  $('btnStart').onclick = startTournee;
-  $('btnStop').onclick = stopTournee;
+  $('btnStart').onclick = function () { unlockAudio(); startTournee(); };
+  $('btnStop').onclick = function () { stopTournee(false); };
   $('btnPoint').onclick = function () { unlockAudio(); quickAdd('btn'); };
   $('btnUndo').onclick = undoLast;
   $('btnEditLast').onclick = function () { var t = cur(); openEdit(t ? t.points.length - 1 : -1, t && t.id); };
@@ -782,12 +847,13 @@
   $('fileImport').onchange = function () { var f = [].slice.call(this.files); this.value = ''; if (f.length) importFiles(f); };
   $('btnClearP').onclick = function () {
     if (!P.parcelles.length || !confirm('Effacer toutes les parcelles importées ?')) return;
-    P = { parcelles: [], activeManual: '', importedAt: 0 }; autoPid = ''; here = null; saveP(); drawParcelles(); renderActiveOpts(); renderActiveText(); renderFilters(); renderPList();
+    P = { parcelles: [], activeManual: '', importedAt: 0 }; autoPid = ''; here = null; saveP(); drawParcelles(); renderActiveOpts(); renderActiveText(); renderFilters(); renderPList(); applyProx();
   };
   // filtres
   function onFilter(fit) { saveC(); renderPList(); restyle(); if (fit) fitFiltered(); }
   $('fLoc').onchange = function () { C.filt.loc = this.value; onFilter(true); };
   $('fCli').onchange = function () { C.filt.cli = this.value; onFilter(true); };
+  $('fSort').onchange = function () { C.sort = this.value; saveC(); lastSortAt = 0; if (C.sort === 'near') computeDists(); renderPList(); applyProx(); };
   $('fStat').onchange = function () { C.filt.stat = this.value; onFilter(false); };
   $('fQ').oninput = function () { C.filt.q = this.value.trim(); onFilter(false); };
   $('btnFiltReset').onclick = function () { C.filt = { loc: '', cli: '', stat: '', q: '' }; renderFilters(); onFilter(false); };
@@ -795,7 +861,7 @@
   $('srcSel').onchange = function () {
     C.source = this.value; saveC(); renderModUI();
     if (C.source === 'module') { modSince = Date.now(); tryAutoConnect(); }
-    else if (cur()) startWatch();
+    else { stopPhoneWatch(); startWatch(); applyProx(); }
   };
   $('btnModule').onclick = function () { if (serialPort) closeModule().then(function () { setModInfo('Module déconnecté.'); }); else connectModule(); };
   $('linkSel').onchange = function () { C.link = this.value; saveC(); };
@@ -810,10 +876,11 @@
   // télécommande
   $('btnLearnAdd').onclick = function () { learn = 'add'; toast('Appuyez maintenant sur la touche « Prélèvement » de la télécommande…', 6000); setTimeout(function () { if (learn === 'add') learn = ''; }, 10000); };
   $('btnLearnUndo').onclick = function () { learn = 'undo'; toast('Appuyez maintenant sur la touche « Annuler » de la télécommande…', 6000); setTimeout(function () { if (learn === 'undo') learn = ''; }, 10000); };
-  $('btnKeyReset').onclick = function () { C.keyAdd = ''; C.keyUndo = ''; saveC(); renderKeys(); renderRemote(); };
-  [['cfgMedia', 'media'], ['cfgBeep', 'beep'], ['cfgVoice', 'voice'], ['cfgVib', 'vib']].forEach(function (x) {
+  $('btnLearnToggle').onclick = function () { learn = 'toggle'; toast('Appuyez maintenant sur la touche « Démarrer / arrêter le champ » de la télécommande…', 6000); setTimeout(function () { if (learn === 'toggle') learn = ''; }, 10000); };
+  $('btnKeyReset').onclick = function () { C.keyAdd = ''; C.keyUndo = ''; C.keyToggle = ''; saveC(); renderKeys(); renderRemote(); };
+  [['cfgMedia', 'media'], ['cfgBeep', 'beep'], ['cfgVoice', 'voice'], ['cfgVib', 'vib'], ['cfgAddStarts', 'addStarts'], ['cfgProx', 'prox']].forEach(function (x) {
     $(x[0]).checked = !!C[x[1]];
-    $(x[0]).onchange = function () { C[x[1]] = this.checked; saveC(); if (x[1] === 'media' && cur()) { if (C.media) startMedia(); else stopMedia(); } if (this.checked) unlockAudio(); };
+    $(x[0]).onchange = function () { C[x[1]] = this.checked; saveC(); if (x[1] === 'media') { if (C.media) startMedia(); else stopMedia(); } if (x[1] === 'prox') applyProx(); if (this.checked) unlockAudio(); };
   });
   document.querySelector('details').addEventListener('toggle', updateCacheInfo);
   $('actSel').onchange = function () { P.activeManual = this.value; saveP(); renderActiveText(); restyle(); renderPList(); };
@@ -824,9 +891,9 @@
       if (d.del !== undefined) { var a = d.del.split('|'); return delPoint(+a[1], a[0]); }
       if (d.ed !== undefined) { var a2 = d.ed.split('|'); return openEdit(+a2[1], a2[0]); }
       if (d.hist) { openHist[d.hist] = !openHist[d.hist]; return ui(); }
-      if (d.gpx) { var t = byId(d.gpx); if (t) download('prelevio-tournee-' + stamp(t) + '.gpx', 'application/gpx+xml', toGPX(t)); return; }
-      if (d.csv) { var t2 = byId(d.csv); if (t2) download('prelevio-prelevements-' + stamp(t2) + '.csv', 'text/csv;charset=utf-8', toCSV(t2)); return; }
-      if (d.rm) { var t3 = byId(d.rm); if (t3 && confirm('Supprimer cette tournée définitivement ?')) { T.tournees = T.tournees.filter(function (x) { return x !== t3; }); if (viewId === d.rm) viewId = ''; saveT(); ui(); } return; }
+      if (d.gpx) { var t = byId(d.gpx); if (t) download(fileBase(t) + '.gpx', 'application/gpx+xml', toGPX(t)); return; }
+      if (d.csv) { var t2 = byId(d.csv); if (t2) download(fileBase(t2) + '.csv', 'text/csv;charset=utf-8', toCSV(t2)); return; }
+      if (d.rm) { var t3 = byId(d.rm); if (t3 && confirm('Supprimer ce champ définitivement ?')) { T.tournees = T.tournees.filter(function (x) { return x !== t3; }); if (viewId === d.rm) viewId = ''; saveT(); ui(); } return; }
       if (d.view) { viewId = d.view; follow = false; $('btnFollow').classList.remove('on'); refreshMap(); fitAll(); document.getElementById('map').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
       if (d.pz) { var pz = parcelle(d.pz); if (pz) { follow = false; $('btnFollow').classList.remove('on'); map.fitBounds([[pz.bbox[1], pz.bbox[0]], [pz.bbox[3], pz.bbox[2]]], { padding: [40, 40], maxZoom: 18 }); document.getElementById('map').scrollIntoView({ behavior: 'smooth', block: 'center' }); } return; }
       if (d.pf) { P.activeManual = P.activeManual === d.pf ? '' : d.pf; saveP(); renderActiveOpts(); renderActiveText(); restyle(); renderPList(); var pf = parcelle(P.activeManual); toast(pf ? 'Rattachement forcé : ' + pf.nom : 'Rattachement automatique (position GPS)'); return; }
@@ -839,12 +906,17 @@
   window.addEventListener('resize', function () { map.invalidateSize(); });
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'visible') {
-      if (cur()) { wake(); if (C.source === 'phone') { stopPhoneWatch(); startWatch(); } if (C.media) startMedia(); }
+      if (cur()) wake();
+      if (C.source === 'phone' && needPhoneWatch()) { stopPhoneWatch(); startWatch(); }
     } else saveT();
   });
   window.addEventListener('pagehide', saveT);
-  // reprise de la lecture silencieuse après un rechargement (nécessite un geste)
-  document.addEventListener('pointerdown', function once() { if (cur()) { unlockAudio(); if (C.media && (!sil || sil.paused)) startMedia(); } document.removeEventListener('pointerdown', once); }, true);
+  // premier geste (tap ou touche) : active le son silencieux / les boutons média, ce qui permet de démarrer le champ à distance
+  function firstGesture() {
+    unlockAudio(); if (C.media) startMedia();
+    document.removeEventListener('pointerdown', firstGesture, true); document.removeEventListener('keydown', firstGesture, true);
+  }
+  document.addEventListener('pointerdown', firstGesture, true); document.addEventListener('keydown', firstGesture, true);
   setInterval(function () {
     if (cur()) { updateStats(); if (lastPos && Date.now() - lastFixAt > 20000) setGps('bad', 'Signal perdu'); }
     modWatchdog();
@@ -870,7 +942,7 @@
     navigator.serviceWorker.register('sw.js').catch(function () {});
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!hadController) { hadController = true; return; }               // première installation
-      if (cur()) toast('Mise à jour installée : rechargez l’appli après la tournée', 5000);
+      if (cur()) toast('Mise à jour installée : rechargez l’appli après le champ', 5000);
       else { toast('Mise à jour installée, rechargement…', 1500); setTimeout(function () { location.reload(); }, 1200); }
     });
   }
@@ -882,7 +954,7 @@
   $('dlBox').classList.remove('hide');
   drawParcelles(); renderActiveOpts(); renderFilters(); renderKeys(); renderModUI(); updateCacheInfo();
   if (C.source === 'module') { modSince = Date.now(); tryAutoConnect(); }
-  if (cur()) { wake(); positioning(); if (C.source === 'phone') startWatch(); }   // reprise après fermeture / rechargement
+  if (cur()) { wake(); positioning(); if (C.source === 'phone') startWatch(); } else applyProx();   // reprise après fermeture / rechargement
   ui();
   fitAll();
 })();
