@@ -15,9 +15,9 @@
   var BFC_VIEW = [47.2, 5.0, 8];
   var NEAR_M = 30;                                          // tolérance « proche d'une parcelle »
   var SPP = '00001101-0000-1000-8000-00805f9b34fb';
-  var DEFAULT_ADD = ['Enter', 'NumpadEnter', 'PageDown', 'ArrowRight', 'ArrowDown', 'MediaTrackNext', 'MediaPlayPause', 'AudioVolumeUp', 'VolumeUp'];
+  var DEFAULT_ADD = ['Enter', 'NumpadEnter', 'PageDown', 'ArrowRight', 'ArrowDown', 'MediaTrackNext', 'MediaFastForward', 'MediaPlayPause', 'AudioVolumeUp', 'VolumeUp'];
   var DEFAULT_TOGGLE = ['KeyB', 'Period', 'F5', 'MediaStop'];
-  var DEFAULT_UNDO = ['PageUp', 'ArrowLeft', 'ArrowUp', 'MediaTrackPrevious', 'AudioVolumeDown', 'VolumeDown'];
+  var DEFAULT_UNDO = ['PageUp', 'ArrowLeft', 'ArrowUp', 'MediaTrackPrevious', 'MediaRewind', 'AudioVolumeDown', 'VolumeDown'];
   var TILE_CACHE = 'tiles-v1';
 
   var $ = function (id) { return document.getElementById(id); };
@@ -25,7 +25,7 @@
   var P = { parcelles: [], activeManual: '', importedAt: 0 };
   var C = {
     v: 2, layer: 'satlab', labels: true, beep: true, voice: true, vib: true, media: true, keyAdd: '', keyUndo: '',
-    source: 'phone', labSrc: 'esri', sort: 'near', prox: true, keyToggle: '', addStarts: false, link: 'bt', baud: 115200, fallback: true, fold: {}, filt: { loc: '', cli: '', stat: '', q: '' }
+    source: 'phone', labSrc: 'esri', sort: 'near', prox: true, keyToggle: '', addStarts: false, playToggle: true, link: 'bt', baud: 115200, fallback: true, fold: {}, filt: { loc: '', cli: '', stat: '', q: '' }
   };
   var viewId = '', follow = true, learn = '', editRef = null, editPid = '', openHist = {};
   var watchId = null, lastPos = null, lastFixAt = 0, wakeLock = null, actx = null, sil = null;
@@ -516,7 +516,12 @@
   // ================= Télécommande =================
   function keyIs(e, k) { return k && (e.code === k || e.key === k); }
   function isAdd(e) { return C.keyAdd ? keyIs(e, C.keyAdd) : DEFAULT_ADD.some(function (k) { return keyIs(e, k); }); }
-  function isToggle(e) { return C.keyToggle ? keyIs(e, C.keyToggle) : DEFAULT_TOGGLE.some(function (k) { return keyIs(e, k); }); }
+  var PLAYKEYS = ['MediaPlayPause', 'MediaPlay', 'MediaPause'];
+  function isPlayKey(e) { return PLAYKEYS.some(function (k) { return keyIs(e, k); }); }
+  function isToggle(e) {
+    if (C.keyToggle) return keyIs(e, C.keyToggle);
+    return DEFAULT_TOGGLE.some(function (k) { return keyIs(e, k); }) || (C.playToggle && isPlayKey(e));
+  }
   function isUndo(e) { return C.keyUndo ? keyIs(e, C.keyUndo) : DEFAULT_UNDO.some(function (k) { return keyIs(e, k); }); }
   document.addEventListener('keydown', function (e) {
     if (learn) {
@@ -562,12 +567,12 @@
       try {
         navigator.mediaSession.metadata = new MediaMetadata({ title: 'Prelev.IO', artist: 'Suivi de champ', album: 'Prélèvements' });
         navigator.mediaSession.playbackState = 'playing';
-        var add = function () {
-          if (cur()) quickAdd('media'); else if (C.addStarts) toggleField();
-          try { if (sil && sil.paused) sil.play().catch(function () {}); navigator.mediaSession.playbackState = 'playing'; } catch (e) {}
-        };
-        ['nexttrack', 'play', 'pause'].forEach(function (a) { try { navigator.mediaSession.setActionHandler(a, add); } catch (e) {} });
-        try { navigator.mediaSession.setActionHandler('previoustrack', function () { undoLast(); }); } catch (e) {}
+        var keep = function () { try { if (sil && sil.paused) sil.play().catch(function () {}); navigator.mediaSession.playbackState = 'playing'; } catch (e) {} };
+        var add = function () { if (cur()) quickAdd('media'); else if (C.addStarts) toggleField(); keep(); };
+        var playp = function () { if (C.playToggle) toggleField(); else add(); keep(); };
+        ['nexttrack', 'seekforward'].forEach(function (a) { try { navigator.mediaSession.setActionHandler(a, add); } catch (e) {} });
+        ['play', 'pause'].forEach(function (a) { try { navigator.mediaSession.setActionHandler(a, playp); } catch (e) {} });
+        ['previoustrack', 'seekbackward'].forEach(function (a) { try { navigator.mediaSession.setActionHandler(a, function () { undoLast(); keep(); }); } catch (e) {} });
         try { navigator.mediaSession.setActionHandler('stop', function () { toggleField(); }); } catch (e) {}
       } catch (e) {}
     }
@@ -576,14 +581,14 @@
   function stopMedia() {
     try { if (sil) sil.pause(); } catch (e) {}
     if ('mediaSession' in navigator) {
-      try { navigator.mediaSession.playbackState = 'none'; ['nexttrack', 'play', 'pause', 'previoustrack', 'stop'].forEach(function (a) { navigator.mediaSession.setActionHandler(a, null); }); } catch (e) {}
+      try { navigator.mediaSession.playbackState = 'none'; ['nexttrack', 'play', 'pause', 'previoustrack', 'stop', 'seekforward', 'seekbackward'].forEach(function (a) { navigator.mediaSession.setActionHandler(a, null); }); } catch (e) {}
     }
     renderRemote();
   }
   function renderKeys() {
-    $('keyInfo').textContent = 'Prélèvement : ' + (C.keyAdd || 'Entrée, Page suivante, ↓, →, média suivant/lecture')
-      + ' · Annuler : ' + (C.keyUndo || 'Page précédente, ↑, ←, média précédent')
-      + ' · Démarrer/arrêter le champ : ' + (C.keyToggle || 'B, point, F5, média stop');
+    $('keyInfo').textContent = 'Prélèvement : ' + (C.keyAdd || 'Entrée, Page suivante, ↓, →, média suivant / avance rapide' + (C.playToggle ? '' : ' / lecture'))
+      + ' · Annuler : ' + (C.keyUndo || 'Page précédente, ↑, ←, média précédent / retour rapide')
+      + ' · Démarrer/arrêter le champ : ' + (C.keyToggle || 'B, point, F5, média stop' + (C.playToggle ? ', lecture/pause' : ''));
   }
   function renderRemote() {
     $('remoteState').textContent = cur() ? ('Télécommande : ' + (C.keyAdd ? C.keyAdd : 'touches par défaut') + (C.media ? ' · mode média actif' : '')) + ' · 2 appuis sur la touche « champ » pour terminer' : '';
@@ -904,7 +909,7 @@
   $('btnLearnUndo').onclick = function () { learn = 'undo'; toast('Appuyez maintenant sur la touche « Annuler » de la télécommande…', 6000); setTimeout(function () { if (learn === 'undo') learn = ''; }, 10000); };
   $('btnLearnToggle').onclick = function () { learn = 'toggle'; toast('Appuyez maintenant sur la touche « Démarrer / arrêter le champ » de la télécommande…', 6000); setTimeout(function () { if (learn === 'toggle') learn = ''; }, 10000); };
   $('btnKeyReset').onclick = function () { C.keyAdd = ''; C.keyUndo = ''; C.keyToggle = ''; saveC(); renderKeys(); renderRemote(); };
-  [['cfgMedia', 'media'], ['cfgBeep', 'beep'], ['cfgVoice', 'voice'], ['cfgVib', 'vib'], ['cfgAddStarts', 'addStarts'], ['cfgProx', 'prox']].forEach(function (x) {
+  [['cfgMedia', 'media'], ['cfgBeep', 'beep'], ['cfgVoice', 'voice'], ['cfgVib', 'vib'], ['cfgAddStarts', 'addStarts'], ['cfgPlayToggle', 'playToggle'], ['cfgProx', 'prox']].forEach(function (x) {
     $(x[0]).checked = !!C[x[1]];
     $(x[0]).onchange = function () { C[x[1]] = this.checked; saveC(); if (x[1] === 'media') { if (C.media) startMedia(); else stopMedia(); } if (x[1] === 'prox') applyProx(); if (this.checked) unlockAudio(); };
   });
