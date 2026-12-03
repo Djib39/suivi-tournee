@@ -209,7 +209,7 @@
     gPts.clearLayers(); if (!t) return;
     t.points.forEach(function (p, i) {
       var m = L.marker([p.lat, p.lon], { icon: L.divIcon({ className: 'pinwrap', html: '<div class="pin">' + (i + 1) + '</div>', iconSize: [24, 24], iconAnchor: [12, 12] }) });
-      m.bindPopup('<b>' + (i + 1) + '. ' + esc(p.client || '—') + '</b><br>' + esc(p.parcelle) + (p.loc ? ' · ' + esc(p.loc) : '') + (p.ref ? '<br>réf. ' + esc(p.ref) : '') + (p.notes ? '<br>' + esc(p.notes) : '') + '<br><button class="small" data-medit="1" style="margin-top:6px">✎ Modifier</button>');
+      m.bindPopup('<b>' + (i + 1) + '. ' + esc(p.client || '—') + '</b><br>' + esc(p.parcelle) + (p.loc ? ' · ' + esc(p.loc) : '') + (p.ref ? '<br>réf. ' + esc(p.ref) : '') + '<br>Profondeur : ' + (p.prof ? esc(p.prof) : '—') + (p.notes ? '<br>' + esc(p.notes) : '') + '<br><button class="small" data-medit="1" style="margin-top:6px">✎ Modifier</button>');
       m.on('popupopen', function (ev) {
         var el = ev.popup.getElement(), b = el && el.querySelector('[data-medit]');
         if (b) b.onclick = function () { m.closePopup(); openEdit(i, t.id); };
@@ -805,7 +805,7 @@
   }
   function pointRow(p, i, tid) {
     var warn = /proche|bord|hors/.test(p.how || '');
-    return '<li class="item"><div class="row"><div class="grow"><b>' + (i + 1) + '. ' + esc(p.client || '(client ?)') + '</b>' + (p.parcelle ? ' · ' + esc(p.parcelle) : (p.how === 'hors parcelle' ? ' · <span style="color:var(--red)">hors parcelle</span>' : '')) +
+    return '<li class="item"><div class="row"><div class="grow"><b>' + (i + 1) + '. ' + esc(p.client || '(client ?)') + '</b> ' + (p.prof ? '<span class="tag ok">' + esc(p.prof) + '</span>' : '<span class="tag">profondeur ?</span>') + (p.parcelle ? ' · ' + esc(p.parcelle) : (p.how === 'hors parcelle' ? ' · <span style="color:var(--red)">hors parcelle</span>' : '')) +
       '<div class="muted">' + new Date(p.t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + (p.loc ? ' · ' + esc(p.loc) : '') + (p.ref ? ' · réf. ' + esc(p.ref) : '') + (p.prof ? ' · ' + esc(p.prof) : '') + ' · ± ' + fmtM(p.acc) + (p.fix ? ' · ' + esc(p.fix) : '') + '</div>' +
       (warn ? '<div class="muted" style="color:var(--amber)">⚠ ' + esc(p.how) + '</div>' : '') +
       (p.notes ? '<div class="muted">' + esc(p.notes) + '</div>' : '') + '</div>' +
