@@ -15,22 +15,19 @@
   var BFC_VIEW = [47.2, 5.0, 8];
   var NEAR_M = 30;                                          // tolérance « proche d'une parcelle »
   var SPP = '00001101-0000-1000-8000-00805f9b34fb';
-  var DEFAULT_ADD = ['Enter', 'NumpadEnter', 'PageDown', 'ArrowRight', 'ArrowDown', 'MediaTrackNext', 'MediaFastForward', 'MediaPlayPause', 'AudioVolumeUp', 'VolumeUp'];
-  var DEFAULT_TOGGLE = ['KeyB', 'Period', 'F5', 'MediaStop'];
-  var DEFAULT_UNDO = ['PageUp', 'ArrowLeft', 'ArrowUp', 'MediaTrackPrevious', 'MediaRewind', 'AudioVolumeDown', 'VolumeDown'];
   var TILE_CACHE = 'tiles-v1';
 
   var $ = function (id) { return document.getElementById(id); };
   var T = { tournees: [], current: null, clients: [] };
   var P = { parcelles: [], activeManual: '', importedAt: 0 };
   var C = {
-    v: 2, layer: 'satlab', labels: true, beep: true, voice: true, vib: true, media: true, keyAdd: '', keyUndo: '',
-    source: 'phone', labSrc: 'esri', sort: 'near', prox: true, keyToggle: '', addStarts: false, playToggle: true, link: 'bt', baud: 115200, fallback: true, fold: {}, filt: { loc: '', cli: '', stat: '', q: '' }
+    v: 2, layer: 'satlab', labels: true, beep: true, voice: true, vib: true, media: true,
+    source: 'phone', labSrc: 'esri', sort: 'near', prox: true, bind: {}, addStarts: false, link: 'bt', baud: 115200, fallback: true, fold: {}, filt: { loc: '', cli: '', stat: '', q: '' }
   };
   var viewId = '', follow = true, learn = '', editRef = null, editPid = '', openHist = {};
   var watchId = null, lastPos = null, lastFixAt = 0, wakeLock = null, actx = null, sil = null;
   var here = null, autoPid = '', candPid = '', candN = 0;
-  var lastAdd = 0, lastToggle = 0, stopArm = 0, lastSortAt = 0, lastListAt = 0, lastOrder = '', dists = {}, saveTimer = null, dlAbort = false, deferredInstall = null;
+  var fnLast = {}, lastToggle = 0, stopArm = 0, lastSortAt = 0, lastListAt = 0, lastOrder = '', dists = {}, saveTimer = null, dlAbort = false, deferredInstall = null;
   // module GNSS
   var serialPort = null, serialReader = null, nmeaFeed = Nmea.createFeed(), gst = null, modLast = 0, modSince = 0, lastModProc = 0, lastModInfo = 0, autoTrying = false;
   var modStats = { n: 0, bad: 0 };
@@ -421,6 +418,7 @@
   function stopTournee(skipConfirm) {
     var t = cur(); if (!t) return;
     if (!skipConfirm && !confirm('Terminer le champ ?')) return;
+    if (t.pend) pushSample(t, t.pend, '', null, null);
     if (!t.pname && here && here.how === 'dedans') { t.pname = here.p.nom; t.pclient = here.p.client; }
     t.end = Date.now(); T.current = null; stopArm = 0; saveT();
     sleepOff(); unwake(); autoPid = ''; candPid = '';
@@ -452,32 +450,49 @@
     if (loc.edge < lastPos.acc) return { p: loc.p, how: 'position (bord à ' + fmtM(loc.edge) + ', ± ' + fmtM(lastPos.acc) + ')', warn: true };
     return { p: loc.p, how: 'position', warn: false };
   }
-  function quickAdd(src) {
-    var t = cur(); if (!t) return false;
-    var now = Date.now(); if (now - lastAdd < 1200) return false;       // anti double-appui
-    if (!lastPos) { feedback('err'); toast('Pas encore de position GPS'); say('Pas de position'); return false; }
-    lastAdd = now;
-    var at = attribution(), par = at.p, last = t.points.length ? t.points[t.points.length - 1] : null;
-    var n = par ? doneCount(par.id) + 1 : t.points.length + 1;
-    var p = {
-      t: now, lat: +lastPos.lat.toFixed(7), lon: +lastPos.lon.toFixed(7), acc: +lastPos.acc.toFixed(2),
+  // Prélèvement en 2 temps : « lancer » (position figée à cet instant) puis choix de la profondeur qui le clôture
+  var DEPTHS = { d30: '30 cm', d60: '60 cm', d90: '90 cm' };
+  function buildSample(src) {
+    var t = cur(); if (!t) return null;
+    if (!lastPos) { feedback('err'); toast('Pas encore de position GPS'); say('Pas de position'); return null; }
+    var at = attribution(), par = at.p, last = t.points.length ? t.points[t.points.length - 1] : null, n = par ? doneCount(par.id) + 1 : t.points.length + 1;
+    return { at: at, par: par, n: n, p: {
+      t: Date.now(), lat: +lastPos.lat.toFixed(7), lon: +lastPos.lon.toFixed(7), acc: +lastPos.acc.toFixed(2),
       pid: par ? par.id : '', how: at.none ? '' : at.how,
       client: par ? par.client : (at.none && last ? last.client : ''), parcelle: par ? par.nom : (at.none && last ? last.parcelle : ''),
-      loc: par ? (par.loc || '') : '', ref: (par ? par.nom + '-' : 'P') + n, prof: last ? last.prof : '', notes: '',
-      src: src || 'btn', gnss: lastPos.src, fix: lastPos.label || '', sats: lastPos.sats || 0
-    };
-    t.points.push(p);
+      loc: par ? (par.loc || '') : '', ref: (par ? par.nom + '-' : 'P') + n, prof: '', notes: '',
+      src: src || 'btn', gnss: lastPos.src, fix: lastPos.label || '', sats: lastPos.sats || 0 } };
+  }
+  function pushSample(t, p, depth, at, par) {
+    delete p.warn; delete p.out; p.prof = depth || ''; t.points.push(p); delete t.pend;
     if (p.client && T.clients.indexOf(p.client) < 0) T.clients.push(p.client);
     saveT();
-    feedback(at.warn ? 'warn' : 'ok');
-    say('Prélèvement ' + n + (!par && !at.none ? ', hors parcelle' : at.warn ? ', attention limite de parcelle' : ''));
+    var warn = at && at.warn, out = par ? false : (at && !at.none);
+    feedback(warn ? 'warn' : 'ok');
+    say(depth ? depth.replace(' cm', ' centimètres') + (out ? ', hors parcelle' : warn ? ', attention limite de parcelle' : '') : 'Prélèvement ' + t.points.length + ' sans profondeur');
     ui();
-    toast('Prélèvement ' + t.points.length + ' · ' + (par ? par.nom : (at.none ? (p.parcelle || '') : 'HORS PARCELLE')) + (at.warn ? ' ⚠' : ''), at.warn ? 2800 : 1500);
-    return true;
+    toast('Prélèvement ' + t.points.length + ' · ' + (depth || 'sans profondeur') + ' · ' + (p.parcelle || (out ? 'HORS PARCELLE' : '')) + (warn ? ' ⚠' : ''), warn ? 2800 : 1600);
   }
+  function startSample(src) {                                         // bouton « lancer le prélèvement »
+    var t = cur(); if (!t) return false;
+    if (t.pend) pushSample(t, t.pend, '', null, null);                // 2e appui sans profondeur : le précédent est gardé sans profondeur
+    var s = buildSample(src); if (!s) return false;
+    s.p.warn = !!s.at.warn; s.p.out = !s.par && !s.at.none;
+    t.pend = s.p; saveT(); feedback(s.at.warn ? 'warn' : 'ok');
+    say('Prélèvement ' + s.n + (s.p.out ? ', hors parcelle' : s.at.warn ? ', attention limite de parcelle' : '') + ', profondeur ?');
+    ui(); return true;
+  }
+  function commitDepth(fn, src) {                                     // bouton 30 / 60 / 90 cm : clôture le prélèvement lancé
+    var t = cur(), depth = DEPTHS[fn]; if (!t) return false;
+    if (t.pend) { var p = t.pend, w = p.warn, o = p.out; delete p.warn; delete p.out; pushSample(t, p, depth, { warn: w, none: false }, o ? null : { id: 1 }); return true; }
+    var s = buildSample(src); if (!s) return false;                   // pas de prélèvement lancé : on l'enregistre directement
+    pushSample(t, s.p, depth, s.at, s.par); return true;
+  }
+  function cancelPend() { var t = cur(); if (t && t.pend) { delete t.pend; saveT(); feedback('undo'); say('Prélèvement annulé'); ui(); toast('Prélèvement annulé', 1500); } }
   function undoLast() {
-    var t = cur(); if (!t || !t.points.length) { feedback('err'); return false; }
-    var now = Date.now(); if (now - lastAdd < 800) return false; lastAdd = now;
+    var t = cur(); if (!t) return false;
+    if (t.pend) { cancelPend(); return true; }
+    if (!t.points.length) { feedback('err'); return false; }
     t.points.pop(); saveT(); feedback('undo'); say('Annulé'); ui(); toast('Dernier prélèvement annulé', 1500); return true;
   }
   // modification d'un prélèvement : tournée en cours ou terminée (tid = id de la tournée)
@@ -514,41 +529,63 @@
   function sheetOpen() { return $('ovPoint').classList.contains('on'); }
 
   // ================= Télécommande =================
-  function keyIs(e, k) { return k && (e.code === k || e.key === k); }
-  function isAdd(e) { return C.keyAdd ? keyIs(e, C.keyAdd) : DEFAULT_ADD.some(function (k) { return keyIs(e, k); }); }
-  var PLAYKEYS = ['MediaPlayPause', 'MediaPlay', 'MediaPause'];
-  function isPlayKey(e) { return PLAYKEYS.some(function (k) { return keyIs(e, k); }); }
-  function isToggle(e) {
-    if (C.keyToggle) return keyIs(e, C.keyToggle);
-    return DEFAULT_TOGGLE.some(function (k) { return keyIs(e, k); }) || (C.playToggle && isPlayKey(e));
+  // 6 fonctions ; chaque entrée = 'k:<touche clavier>' ou 'ms:<action média>' (boutons média, écran éteint)
+  var FN = ['toggle', 'go', 'd30', 'd60', 'd90', 'undo'];
+  var FN_LABEL = { toggle: 'Démarrer / arrêter le champ', go: 'Lancer le prélèvement', d30: 'Profondeur 30 cm', d60: 'Profondeur 60 cm', d90: 'Profondeur 90 cm', undo: 'Annuler' };
+  var FN_SHORT = { toggle: 'Champ', go: 'Prélèvement', d30: '30 cm', d60: '60 cm', d90: '90 cm', undo: 'Annuler' };
+  var DEFB = {
+    toggle: ['ms:play', 'ms:pause', 'ms:stop', 'k:MediaPlayPause', 'k:MediaPlay', 'k:MediaPause', 'k:MediaStop', 'k:KeyB', 'k:Period', 'k:F5'],
+    go: ['ms:nexttrack', 'k:MediaTrackNext', 'k:Enter', 'k:NumpadEnter', 'k:PageDown', 'k:ArrowRight', 'k:ArrowDown'],
+    d30: ['ms:previoustrack', 'k:MediaTrackPrevious', 'k:Digit1', 'k:Numpad1'],
+    d60: ['ms:seekbackward', 'k:MediaRewind', 'k:Digit2', 'k:Numpad2'],
+    d90: ['ms:seekforward', 'k:MediaFastForward', 'k:Digit3', 'k:Numpad3'],
+    undo: ['k:PageUp', 'k:ArrowLeft', 'k:ArrowUp']
+  };
+  var DEFB_TXT = { toggle: 'lecture/pause · B', go: 'média suivant · Entrée', d30: 'média précédent · 1', d60: 'retour rapide · 2', d90: 'avance rapide · 3', undo: 'Page préc. · ←' };
+  (function migrate() {                                               // anciens réglages (une touche par fonction)
+    if (!C.bind) C.bind = {};
+    [['keyAdd', 'go'], ['keyUndo', 'undo'], ['keyToggle', 'toggle']].forEach(function (m) {
+      if (C[m[0]]) { if (!C.bind[m[1]]) C.bind[m[1]] = ['k:' + C[m[0]]]; }
+      delete C[m[0]];
+    });
+  })();
+  function prettyId(id) { return id.slice(0, 2) === 'ms' ? 'bouton média ' + id.slice(3) : 'touche ' + id.slice(2); }
+  function matchFn(ids) {
+    var i, f, b;
+    for (i = 0; i < FN.length; i++) { f = FN[i]; b = C.bind[f]; if (b && ids.some(function (x) { return b.indexOf(x) >= 0; })) return f; }
+    for (i = 0; i < FN.length; i++) { f = FN[i]; if (!C.bind[f] && ids.some(function (x) { return DEFB[f].indexOf(x) >= 0; })) return f; }
+    return '';
   }
-  function isUndo(e) { return C.keyUndo ? keyIs(e, C.keyUndo) : DEFAULT_UNDO.some(function (k) { return keyIs(e, k); }); }
+  function runFn(fn, src) {
+    var now = Date.now(); if (fnLast[fn] && now - fnLast[fn] < 700) return; fnLast[fn] = now;   // anti double-appui / doublon touche + média
+    if (fn === 'toggle') { toggleField(); return; }
+    if (!cur()) { if (fn === 'go' && C.addStarts) toggleField(); return; }
+    if (fn === 'go') startSample(src); else if (fn === 'undo') undoLast(); else commitDepth(fn, src);
+  }
+  function learnDone(id) {
+    var f = learn; learn = '';
+    FN.forEach(function (g) { if (C.bind[g]) C.bind[g] = C.bind[g].filter(function (x) { return x !== id; }); if (C.bind[g] && !C.bind[g].length) delete C.bind[g]; });
+    C.bind[f] = [id]; saveC(); renderKeys(); toast(FN_SHORT[f] + ' = ' + prettyId(id), 3000); feedback('ok');
+  }
+  function startLearn(f) {
+    unlockAudio(); if (C.media) startMedia();
+    learn = f; toast('Appuyez maintenant sur le bouton « ' + FN_LABEL[f] + ' » de la télécommande…', 8000);
+    setTimeout(function () { if (learn === f) learn = ''; }, 12000);
+  }
+  function keyIds(e) { return ['k:' + e.code, 'k:' + e.key]; }
+  function inField(e) { var tg = e.target && e.target.tagName; return tg === 'INPUT' || tg === 'TEXTAREA' || tg === 'SELECT'; }
   document.addEventListener('keydown', function (e) {
-    if (learn) {
-      e.preventDefault();
-      var k = (e.code && e.code !== 'Unidentified') ? e.code : e.key;
-      if (learn === 'add') C.keyAdd = k; else if (learn === 'toggle') C.keyToggle = k; else C.keyUndo = k;
-      learn = ''; saveC(); renderKeys(); toast('Touche enregistrée : ' + k, 2500); return;
-    }
-    if (sheetOpen()) return;
-    var tg = e.target && e.target.tagName;
-    if (tg === 'INPUT' || tg === 'TEXTAREA' || tg === 'SELECT') return;
-    if (isToggle(e)) {
-      e.preventDefault(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-      if (!e.repeat) toggleField(); return;
-    }
-    var add = isAdd(e), und = !add && isUndo(e);
-    if (!cur()) {
-      if (add && C.addStarts) { e.preventDefault(); if (!e.repeat) toggleField(); }
-      return;
-    }
-    if (!add && !und) return;
-    e.preventDefault();
-    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-    if (e.repeat) return;
-    if (add) quickAdd('key'); else undoLast();
+    if (learn) { e.preventDefault(); learnDone('k:' + ((e.code && e.code !== 'Unidentified') ? e.code : e.key)); return; }
+    if (sheetOpen() || inField(e)) return;
+    var fn = matchFn(keyIds(e)); if (!fn) return;
+    if (fn !== 'toggle' && !cur() && !(fn === 'go' && C.addStarts)) return;       // hors champ : les touches normales (défilement…) restent libres
+    e.preventDefault(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    if (!e.repeat) runFn(fn, 'key');
   }, true);
-  document.addEventListener('keyup', function (e) { if (!sheetOpen() && (isToggle(e) || (cur() && (isAdd(e) || isUndo(e))))) { var tg = e.target && e.target.tagName; if (tg !== 'INPUT' && tg !== 'TEXTAREA' && tg !== 'SELECT') e.preventDefault(); } }, true);
+  document.addEventListener('keyup', function (e) {
+    if (sheetOpen() || inField(e)) return;
+    var fn = matchFn(keyIds(e)); if (fn && (fn === 'toggle' || cur())) e.preventDefault();
+  }, true);
 
   function silenceUrl() {
     var rate = 8000, n = rate, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
@@ -568,12 +605,15 @@
         navigator.mediaSession.metadata = new MediaMetadata({ title: 'Prelev.IO', artist: 'Suivi de champ', album: 'Prélèvements' });
         navigator.mediaSession.playbackState = 'playing';
         var keep = function () { try { if (sil && sil.paused) sil.play().catch(function () {}); navigator.mediaSession.playbackState = 'playing'; } catch (e) {} };
-        var add = function () { if (cur()) quickAdd('media'); else if (C.addStarts) toggleField(); keep(); };
-        var playp = function () { if (C.playToggle) toggleField(); else add(); keep(); };
-        ['nexttrack', 'seekforward'].forEach(function (a) { try { navigator.mediaSession.setActionHandler(a, add); } catch (e) {} });
-        ['play', 'pause'].forEach(function (a) { try { navigator.mediaSession.setActionHandler(a, playp); } catch (e) {} });
-        ['previoustrack', 'seekbackward'].forEach(function (a) { try { navigator.mediaSession.setActionHandler(a, function () { undoLast(); keep(); }); } catch (e) {} });
-        try { navigator.mediaSession.setActionHandler('stop', function () { toggleField(); }); } catch (e) {}
+        ['nexttrack', 'previoustrack', 'seekforward', 'seekbackward', 'play', 'pause', 'stop'].forEach(function (a) {
+          try {
+            navigator.mediaSession.setActionHandler(a, function () {
+              var id = 'ms:' + a;
+              if (learn) learnDone(id); else { var fn = matchFn([id]); if (fn) runFn(fn, 'media'); }
+              keep();
+            });
+          } catch (e) {}
+        });
       } catch (e) {}
     }
     renderRemote();
@@ -586,12 +626,13 @@
     renderRemote();
   }
   function renderKeys() {
-    $('keyInfo').textContent = 'Prélèvement : ' + (C.keyAdd || 'Entrée, Page suivante, ↓, →, média suivant / avance rapide' + (C.playToggle ? '' : ' / lecture'))
-      + ' · Annuler : ' + (C.keyUndo || 'Page précédente, ↑, ←, média précédent / retour rapide')
-      + ' · Démarrer/arrêter le champ : ' + (C.keyToggle || 'B, point, F5, média stop' + (C.playToggle ? ', lecture/pause' : ''));
+    $('keyInfo').innerHTML = FN.map(function (f) {
+      var b = C.bind[f];
+      return '<b>' + esc(FN_SHORT[f]) + '</b> : ' + (b ? esc(b.map(prettyId).join(', ')) : 'par défaut (' + esc(DEFB_TXT[f]) + ')');
+    }).join('<br>');
   }
   function renderRemote() {
-    $('remoteState').textContent = cur() ? ('Télécommande : ' + (C.keyAdd ? C.keyAdd : 'touches par défaut') + (C.media ? ' · mode média actif' : '')) + ' · 2 appuis sur la touche « champ » pour terminer' : '';
+    $('remoteState').textContent = cur() ? (C.media ? 'Mode média actif · ' : '') + 'Champ : 2 appuis sur le bouton champ pour terminer' : '';
   }
 
   // ================= Veille noire =================
@@ -773,6 +814,9 @@
     var t = cur(), running = !!t;
     $('btnStart').classList.toggle('hide', running);
     $('runCtrl').classList.toggle('hide', !running);
+    var pend = running && t.pend;
+    $('btnPoint').classList.toggle('hide', !!pend); $('pendBox').classList.toggle('hide', !pend);
+    if (pend) $('pendTxt').textContent = 'Prélèvement n° ' + (t.points.length + 1) + ' lancé' + (pend.parcelle ? ' · ' + pend.parcelle : '') + ' — choisissez la profondeur';
     $('curPointsCard').classList.toggle('hide', !running || !t.points.length);
     if (running) {
       $('curPoints').innerHTML = t.points.map(function (p, i) { return pointRow(p, i, t.id); }).reverse().join('');
@@ -857,7 +901,8 @@
   // ================= Événements =================
   $('btnStart').onclick = function () { unlockAudio(); startTournee(); };
   $('btnStop').onclick = function () { stopTournee(false); };
-  $('btnPoint').onclick = function () { unlockAudio(); quickAdd('btn'); };
+  $('btnPoint').onclick = function () { unlockAudio(); startSample('btn'); };
+  $('btnPendCancel').onclick = cancelPend;
   $('btnUndo').onclick = undoLast;
   $('btnEditLast').onclick = function () { var t = cur(); openEdit(t ? t.points.length - 1 : -1, t && t.id); };
   $('btnSleep').onclick = sleepOn;
@@ -905,11 +950,8 @@
   $('btnDlStop').onclick = function () { dlAbort = true; };
   $('btnClearTiles').onclick = function () { if (confirm('Supprimer toutes les cartes hors-ligne ?')) { caches.delete(TILE_CACHE).then(function () { toast('Cartes hors-ligne supprimées'); updateCacheInfo(); }); } };
   // télécommande
-  $('btnLearnAdd').onclick = function () { learn = 'add'; toast('Appuyez maintenant sur la touche « Prélèvement » de la télécommande…', 6000); setTimeout(function () { if (learn === 'add') learn = ''; }, 10000); };
-  $('btnLearnUndo').onclick = function () { learn = 'undo'; toast('Appuyez maintenant sur la touche « Annuler » de la télécommande…', 6000); setTimeout(function () { if (learn === 'undo') learn = ''; }, 10000); };
-  $('btnLearnToggle').onclick = function () { learn = 'toggle'; toast('Appuyez maintenant sur la touche « Démarrer / arrêter le champ » de la télécommande…', 6000); setTimeout(function () { if (learn === 'toggle') learn = ''; }, 10000); };
-  $('btnKeyReset').onclick = function () { C.keyAdd = ''; C.keyUndo = ''; C.keyToggle = ''; saveC(); renderKeys(); renderRemote(); };
-  [['cfgMedia', 'media'], ['cfgBeep', 'beep'], ['cfgVoice', 'voice'], ['cfgVib', 'vib'], ['cfgAddStarts', 'addStarts'], ['cfgPlayToggle', 'playToggle'], ['cfgProx', 'prox']].forEach(function (x) {
+  $('btnKeyReset').onclick = function () { C.bind = {}; saveC(); renderKeys(); renderRemote(); };
+  [['cfgMedia', 'media'], ['cfgBeep', 'beep'], ['cfgVoice', 'voice'], ['cfgVib', 'vib'], ['cfgAddStarts', 'addStarts'], ['cfgProx', 'prox']].forEach(function (x) {
     $(x[0]).checked = !!C[x[1]];
     $(x[0]).onchange = function () { C[x[1]] = this.checked; saveC(); if (x[1] === 'media') { if (C.media) startMedia(); else stopMedia(); } if (x[1] === 'prox') applyProx(); if (this.checked) unlockAudio(); };
   });
@@ -919,6 +961,8 @@
   document.body.addEventListener('click', function (e) {
     var b = e.target.closest('button'), d = b ? b.dataset : null;
     if (d) {
+      if (d.learn) return startLearn(d.learn);
+      if (d.depth) { unlockAudio(); runFn(d.depth, 'btn'); return; }
       if (d.del !== undefined) { var a = d.del.split('|'); return delPoint(+a[1], a[0]); }
       if (d.ed !== undefined) { var a2 = d.ed.split('|'); return openEdit(+a2[1], a2[0]); }
       if (d.hist) { openHist[d.hist] = !openHist[d.hist]; return ui(); }

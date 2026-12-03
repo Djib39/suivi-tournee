@@ -88,7 +88,12 @@
   <section class="card" id="ctrl">
     <button class="big" id="btnStart">▶ Démarrer le champ</button>
     <div id="runCtrl" class="hide" style="display:grid;gap:8px">
-      <button class="big" id="btnPoint" style="background:var(--amber);color:#000">📍 Prélèvement ici</button>
+      <button class="big" id="btnPoint" style="background:var(--amber);color:#000">📍 Lancer le prélèvement</button>
+      <div id="pendBox" class="hide" style="display:grid;gap:8px">
+        <div id="pendTxt" style="font-weight:600"></div>
+        <div class="row"><button class="big grow" data-depth="d30">30 cm</button><button class="big grow" data-depth="d60">60 cm</button><button class="big grow" data-depth="d90">90 cm</button></div>
+        <button class="sec" id="btnPendCancel">✕ Annuler ce prélèvement</button>
+      </div>
       <div class="row">
         <button class="sec grow" id="btnUndo">↩ Annuler le dernier</button>
         <button class="sec grow" id="btnEditLast">✎ Détails du dernier</button>
@@ -151,14 +156,16 @@
         L'écran doit rester allumé : utilisez la « veille noire » pour économiser la batterie.
       </div>
       <div class="row wrap">
-        <button class="small sec" id="btnLearnAdd">Définir la touche « Prélèvement »</button>
-        <button class="small sec" id="btnLearnToggle">Définir la touche « Démarrer / arrêter le champ »</button>
-        <button class="small sec" id="btnLearnUndo">Définir la touche « Annuler »</button>
+        <button class="small sec" data-learn="toggle">Définir : Démarrer / arrêter le champ</button>
+        <button class="small sec" data-learn="go">Définir : Lancer le prélèvement</button>
+        <button class="small sec" data-learn="d30">Définir : Profondeur 30 cm</button>
+        <button class="small sec" data-learn="d60">Définir : Profondeur 60 cm</button>
+        <button class="small sec" data-learn="d90">Définir : Profondeur 90 cm</button>
+        <button class="small sec" data-learn="undo">Définir : Annuler</button>
         <button class="small sec" id="btnKeyReset">Réinitialiser</button>
       </div>
       <div class="muted" id="keyInfo" style="margin:6px 0"></div>
-      <label class="chk"><input type="checkbox" id="cfgPlayToggle"> Le bouton Lecture / pause (central) démarre et arrête le champ (2 appuis pour arrêter)</label>
-      <label class="chk"><input type="checkbox" id="cfgAddStarts"> La touche « Prélèvement » démarre aussi le champ quand aucun champ n'est en cours (télécommande à 2 boutons)</label>
+      <label class="chk"><input type="checkbox" id="cfgAddStarts"> La touche « Lancer le prélèvement » démarre aussi le champ quand aucun champ n'est en cours (télécommande à 2 boutons)</label>
       <label class="chk"><input type="checkbox" id="cfgProx"> Trier les parcelles par proximité : GPS du téléphone actif entre deux champs (consomme un peu plus de batterie)</label>
       <label class="chk"><input type="checkbox" id="cfgMedia"> Mode média (boutons casque / télécommande média, via un son silencieux)</label>
       <label class="chk"><input type="checkbox" id="cfgBeep"> Bip sonore à chaque prélèvement</label>

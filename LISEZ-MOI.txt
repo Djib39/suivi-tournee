@@ -16,3 +16,8 @@ Les données restent sur le téléphone. Exportez en GPX/CSV après chaque tourn
 - Liste des parcelles triée par proximité GPS en temps réel (réglable : ordre du fichier ou A→Z).
 - Fichiers exportés : AAAA-MM-JJ_HHhMM_NomParcelle.csv / .gpx
 - PDF preuve client : historique > bouton PDF (nom de parcelle en haut, date/heure, image satellite avec tracé et points numérotés, tableau n°/GPS/profondeur/notes). Nécessite du réseau (ou des tuiles déjà en cache) pour le fond satellite.
+
+--- Télécommande 5 boutons (version prélèvement en 2 temps) ---
+Bouton champ (lecture/pause) : démarre le champ ; 2 appuis pour le terminer.
+Bouton « prélèvement » (média suivant) : fige la position. Puis un bouton de profondeur (30 / 60 / 90 cm) clôture le prélèvement.
+Réglages > Télécommande : chaque fonction peut être réaffectée à n'importe quel bouton (clavier ou média).
