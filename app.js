@@ -588,16 +588,17 @@
   }, true);
 
   function silenceUrl() {
-    var rate = 8000, n = rate, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+    var rate = 8000, n = rate * 15, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
     function s(o, str) { for (var i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); }
     s(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); s(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
     v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); s(36, 'data'); v.setUint32(40, n * 2, true);
+    for (var i = 0; i < n; i++) v.setInt16(44 + i * 2, ((i * 7919) % 5) - 2, true);   // bruit inaudible (±2/32768) : Android considère alors qu'un média joue
     return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
   }
   function startMedia() {
     if (!C.media) { renderRemote(); return; }
     try {
-      if (!sil) { sil = new Audio(silenceUrl()); sil.loop = true; }
+      if (!sil) { sil = new Audio(silenceUrl()); sil.loop = true; sil.volume = 1; ['playing', 'pause', 'ended'].forEach(function (ev) { sil.addEventListener(ev, renderKeys); }); }
       var pr = sil.play(); if (pr && pr.catch) pr.catch(function () {});
     } catch (e) {}
     if ('mediaSession' in navigator) {
@@ -629,7 +630,7 @@
     $('keyInfo').innerHTML = FN.map(function (f) {
       var b = C.bind[f];
       return '<b>' + esc(FN_SHORT[f]) + '</b> : ' + (b ? esc(b.map(prettyId).join(', ')) : 'par défaut (' + esc(DEFB_TXT[f]) + ')');
-    }).join('<br>');
+    }).join('<br>') + '<br>' + (!C.media ? '⚠ Mode média désactivé' : (sil && !sil.paused ? '✅ Média actif : les boutons média sont reçus' : '⚠ Média inactif : touchez l’écran une fois'));
   }
   function renderRemote() {
     $('remoteState').textContent = cur() ? (C.media ? 'Mode média actif · ' : '') + 'Champ : 2 appuis sur le bouton champ pour terminer' : '';
@@ -989,10 +990,10 @@
   window.addEventListener('pagehide', saveT);
   // premier geste (tap ou touche) : active le son silencieux / les boutons média, ce qui permet de démarrer le champ à distance
   function firstGesture() {
-    unlockAudio(); if (C.media) startMedia();
-    document.removeEventListener('pointerdown', firstGesture, true); document.removeEventListener('keydown', firstGesture, true);
+    unlockAudio(); if (C.media && (!sil || sil.paused)) startMedia();
   }
-  document.addEventListener('pointerdown', firstGesture, true); document.addEventListener('keydown', firstGesture, true);
+  document.addEventListener('keydown', firstGesture, true);
+  document.addEventListener('pointerdown', firstGesture, true);
   setInterval(function () {
     if (cur()) { updateStats(); if (lastPos && Date.now() - lastFixAt > 20000) setGps('bad', 'Signal perdu'); }
     modWatchdog();
