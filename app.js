@@ -22,7 +22,7 @@
   var P = { parcelles: [], activeManual: '', importedAt: 0 };
   var C = {
     v: 2, layer: 'satlab', labels: true, beep: true, voice: true, vib: true, media: true,
-    source: 'phone', labSrc: 'esri', sort: 'near', prox: true, bind: {}, addStarts: false, link: 'bt', baud: 115200, fallback: true, fold: {}, filt: { loc: '', cli: '', stat: '', q: '' }
+    source: 'phone', labSrc: 'esri', sort: 'near', prox: true, bind: {}, addStarts: false, voiceDepth: true, depthDef: 'd90', voiceWait: 8, link: 'bt', baud: 115200, fallback: true, fold: {}, filt: { loc: '', cli: '', stat: '', q: '' }
   };
   var viewId = '', follow = true, learn = '', editRef = null, editPid = '', openHist = {};
   var watchId = null, lastPos = null, lastFixAt = 0, wakeLock = null, actx = null, sil = null;
@@ -90,9 +90,13 @@
     } catch (e) {}
   }
   function vib(p) { if (C.vib && navigator.vibrate) { try { navigator.vibrate(p); } catch (e) {} } }
-  function say(text) {
-    if (!C.voice || !('speechSynthesis' in window)) return;
-    try { var u = new SpeechSynthesisUtterance(text); u.lang = 'fr-FR'; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (e) {}
+  function say(text, onEnd) {
+    if (!C.voice || !('speechSynthesis' in window)) { if (onEnd) setTimeout(onEnd, 250); return; }
+    try {
+      var u = new SpeechSynthesisUtterance(text), done = false, fin = function () { if (!done) { done = true; if (onEnd) onEnd(); } };
+      u.lang = 'fr-FR'; u.onend = fin; u.onerror = fin; setTimeout(fin, 4000);
+      speechSynthesis.cancel(); speechSynthesis.speak(u);
+    } catch (e) { if (onEnd) setTimeout(onEnd, 250); }
   }
   function feedback(kind) {
     if (kind === 'ok') { beep(880, 0.12); vib(80); }
@@ -464,7 +468,7 @@
       src: src || 'btn', gnss: lastPos.src, fix: lastPos.label || '', sats: lastPos.sats || 0 } };
   }
   function pushSample(t, p, depth, at, par) {
-    delete p.warn; delete p.out; p.prof = depth || ''; t.points.push(p); delete t.pend;
+    clearVoice(); delete p.warn; delete p.out; p.prof = depth || ''; t.points.push(p); delete t.pend;
     if (p.client && T.clients.indexOf(p.client) < 0) T.clients.push(p.client);
     saveT();
     var warn = at && at.warn, out = par ? false : (at && !at.none);
@@ -473,13 +477,54 @@
     ui();
     toast('Prélèvement ' + t.points.length + ' · ' + (depth || 'sans profondeur') + ' · ' + (p.parcelle || (out ? 'HORS PARCELLE' : '')) + (warn ? ' ⚠' : ''), warn ? 2800 : 1600);
   }
+  // ----- profondeur annoncée à la voix (reconnaissance vocale du navigateur, nécessite le réseau et le micro)
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition, voiceTimer = 0, voiceRec = null, voiceActive = false, voiceTries = 0;
+  function parseDepth(txt) {                                          // 'soixante', '60', 'quatre-vingt-dix centimètres' -> 'd60'
+    var x = String(txt || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (/\b30\b|trente/.test(x)) return 'd30';
+    if (/\b60\b|soixante(?![\s-]*(dix|onze|douze|treize|quatorze|quinze|seize))/.test(x)) return 'd60';
+    if (/\b90\b|nonante|quatre[\s-]*vingt[s]?[\s-]*(dix|onze|douze|treize|quatorze|quinze|seize)?/.test(x)) return 'd90';
+    return '';
+  }
+  function clearVoice() {
+    voiceActive = false; voiceTries = 0; if (voiceTimer) { clearTimeout(voiceTimer); voiceTimer = 0; }
+    if (voiceRec) { var r = voiceRec; voiceRec = null; try { r.onresult = r.onerror = r.onend = null; r.abort(); } catch (e) {} }
+    try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {}
+    if (typeof sil !== 'undefined' && sil && sil.paused && C.media) { try { sil.play().catch(function () {}); } catch (e) {} }
+  }
+  function listenDepth() {
+    if (!voiceActive || !SR) return;
+    var r;
+    try { r = new SR(); } catch (e) { return; }
+    voiceRec = r; r.lang = 'fr-FR'; r.interimResults = false; r.maxAlternatives = 5; r.continuous = false;
+    r.onresult = function (ev) {
+      var fn = '', heard = [];
+      for (var i = 0; i < ev.results.length && !fn; i++) for (var j = 0; j < ev.results[i].length && !fn; j++) { var tx = ev.results[i][j].transcript; heard.push(tx); fn = parseDepth(tx); }
+      if (fn && voiceActive) { var t = cur(); clearVoice(); if (t && t.pend) commitDepth(fn, 'voice'); }
+      else if (heard.length) toast('Pas compris : « ' + heard[0] + ' »', 1800);
+    };
+    r.onerror = function (ev) {
+      if (ev && (ev.error === 'not-allowed' || ev.error === 'service-not-allowed')) { voiceTries = 99; toast('Micro refusé : autorisez le micro pour Prelev.IO (profondeur par défaut après le délai)', 4000); }
+    };
+    r.onend = function () { if (voiceActive && voiceRec === r && voiceTries++ < 6) setTimeout(listenDepth, 250); };
+    try { r.start(); } catch (e) {}
+  }
+  function armVoice() {
+    clearVoice(); if (!C.voiceDepth) return;
+    voiceActive = true;
+    voiceTimer = setTimeout(function () {                              // personne n'a annoncé : valeur par défaut
+      voiceTimer = 0; var t = cur(); var fn = C.depthDef || 'd90'; clearVoice();
+      if (t && t.pend) { commitDepth(fn, 'default'); say('Par défaut, ' + DEPTHS[fn].replace(' cm', ' centimètres')); }
+    }, (C.voiceWait || 8) * 1000);
+  }
   function startSample(src) {                                         // bouton « lancer le prélèvement »
     var t = cur(); if (!t) return false;
     if (t.pend) pushSample(t, t.pend, '', null, null);                // 2e appui sans profondeur : le précédent est gardé sans profondeur
     var s = buildSample(src); if (!s) return false;
     s.p.warn = !!s.at.warn; s.p.out = !s.par && !s.at.none;
     t.pend = s.p; saveT(); feedback(s.at.warn ? 'warn' : 'ok');
-    say('Prélèvement ' + s.n + (s.p.out ? ', hors parcelle' : s.at.warn ? ', attention limite de parcelle' : '') + ', profondeur ?');
+    armVoice();
+    say('Prélèvement ' + s.n + (s.p.out ? ', hors parcelle' : s.at.warn ? ', attention limite de parcelle' : '') + ', profondeur ?', function () { if (voiceActive) listenDepth(); });
     ui(); return true;
   }
   function commitDepth(fn, src) {                                     // bouton 30 / 60 / 90 cm : clôture le prélèvement lancé
@@ -488,7 +533,7 @@
     var s = buildSample(src); if (!s) return false;                   // pas de prélèvement lancé : on l'enregistre directement
     pushSample(t, s.p, depth, s.at, s.par); return true;
   }
-  function cancelPend() { var t = cur(); if (t && t.pend) { delete t.pend; saveT(); feedback('undo'); say('Prélèvement annulé'); ui(); toast('Prélèvement annulé', 1500); } }
+  function cancelPend() { clearVoice(); var t = cur(); if (t && t.pend) { delete t.pend; saveT(); feedback('undo'); say('Prélèvement annulé'); ui(); toast('Prélèvement annulé', 1500); } }
   function undoLast() {
     var t = cur(); if (!t) return false;
     if (t.pend) { cancelPend(); return true; }
@@ -819,7 +864,7 @@
     $('runCtrl').classList.toggle('hide', !running);
     var pend = running && t.pend;
     $('btnPoint').classList.toggle('hide', !!pend); $('pendBox').classList.toggle('hide', !pend);
-    if (pend) $('pendTxt').textContent = 'Prélèvement n° ' + (t.points.length + 1) + ' lancé' + (pend.parcelle ? ' · ' + pend.parcelle : '') + ' — choisissez la profondeur';
+    if (pend) $('pendTxt').textContent = 'Prélèvement n° ' + (t.points.length + 1) + ' lancé' + (pend.parcelle ? ' · ' + pend.parcelle : '') + ' — ' + (C.voiceDepth ? '🎤 dites 30, 60 ou 90 (sinon ' + DEPTHS[C.depthDef || 'd90'] + ') ou touchez un bouton' : 'choisissez la profondeur');
     $('curPointsCard').classList.toggle('hide', !running || !t.points.length);
     if (running) {
       $('curPoints').innerHTML = t.points.map(function (p, i) { return pointRow(p, i, t.id); }).reverse().join('');
@@ -945,6 +990,18 @@
   $('btnModule').onclick = function () { if (serialPort) closeModule().then(function () { setModInfo('Module déconnecté.'); }); else connectModule(); };
   $('linkSel').onchange = function () { C.link = this.value; saveC(); };
   $('baudSel').onchange = function () { C.baud = parseInt(this.value, 10) || 115200; saveC(); if (serialPort) setModInfo('Vitesse modifiée : déconnectez puis reconnectez le module.'); };
+  $('depthDef').value = C.depthDef || 'd90'; $('voiceWait').value = String(C.voiceWait || 8);
+  $('depthDef').onchange = function () { C.depthDef = this.value; saveC(); };
+  $('voiceWait').onchange = function () { C.voiceWait = +this.value; saveC(); };
+  $('btnMicTest').onclick = function () {
+    unlockAudio(); var out = $('micInfo');
+    if (!SR) { out.textContent = 'Reconnaissance vocale non disponible sur ce navigateur.'; return; }
+    out.textContent = '🎤 Parlez… dites par exemple « soixante »'; var r = new SR(); r.lang = 'fr-FR'; r.maxAlternatives = 3;
+    r.onresult = function (ev) { var tx = ev.results[0][0].transcript, fn = parseDepth(tx); out.textContent = 'Entendu : « ' + tx + ' » → ' + (fn ? DEPTHS[fn] : 'non reconnu (dites 30, 60 ou 90)'); };
+    r.onerror = function (ev) { out.textContent = 'Erreur : ' + (ev.error === 'not-allowed' ? 'micro refusé — autorisez-le dans les réglages du site' : ev.error); };
+    r.onend = function () { if (/Parlez/.test(out.textContent)) out.textContent = 'Rien entendu.'; };
+    try { r.start(); } catch (e) { out.textContent = 'Impossible de démarrer : ' + e.message; }
+  };
   $('labSel').onchange = function () { C.labSrc = this.value; saveC(); setLayer(C.layer); };
   $('cfgFallback').onchange = function () { C.fallback = this.checked; saveC(); };
   // carte hors-ligne
@@ -954,7 +1011,7 @@
   $('btnClearTiles').onclick = function () { if (confirm('Supprimer toutes les cartes hors-ligne ?')) { caches.delete(TILE_CACHE).then(function () { toast('Cartes hors-ligne supprimées'); updateCacheInfo(); }); } };
   // télécommande
   $('btnKeyReset').onclick = function () { C.bind = {}; saveC(); renderKeys(); renderRemote(); };
-  [['cfgMedia', 'media'], ['cfgBeep', 'beep'], ['cfgVoice', 'voice'], ['cfgVib', 'vib'], ['cfgAddStarts', 'addStarts'], ['cfgProx', 'prox']].forEach(function (x) {
+  [['cfgMedia', 'media'], ['cfgBeep', 'beep'], ['cfgVoice', 'voice'], ['cfgVib', 'vib'], ['cfgAddStarts', 'addStarts'], ['cfgVoiceDepth', 'voiceDepth'], ['cfgProx', 'prox']].forEach(function (x) {
     $(x[0]).checked = !!C[x[1]];
     $(x[0]).onchange = function () { C[x[1]] = this.checked; saveC(); if (x[1] === 'media') { if (C.media) startMedia(); else stopMedia(); } if (x[1] === 'prox') applyProx(); if (this.checked) unlockAudio(); };
   });
