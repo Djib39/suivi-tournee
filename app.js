@@ -22,7 +22,7 @@
   var P = { parcelles: [], activeManual: '', importedAt: 0 };
   var C = {
     v: 2, layer: 'satlab', labels: true, beep: true, voice: true, vib: true, media: true,
-    source: 'phone', labSrc: 'esri', sort: 'near', prox: true, bind: {}, addStarts: false, voiceDepth: true, depthDef: 'd90', voiceWait: 8, link: 'bt', baud: 115200, fallback: true, fold: {}, filt: { loc: '', cli: '', stat: '', q: '' }
+    source: 'phone', labSrc: 'esri', sort: 'near', prox: true, bind: {}, addStarts: false, voiceDepth: true, depthDef: 'd90', voiceWait: 8, depthMode: 'field', link: 'bt', baud: 115200, fallback: true, fold: {}, filt: { loc: '', cli: '', stat: '', q: '' }
   };
   var viewId = '', follow = true, learn = '', editRef = null, editPid = '', openHist = {};
   var watchId = null, lastPos = null, lastFixAt = 0, wakeLock = null, actx = null, sil = null;
@@ -419,16 +419,34 @@
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
     ui();
   }
-  function stopTournee(skipConfirm) {
-    var t = cur(); if (!t) return;
-    if (!skipConfirm && !confirm('Terminer le champ ?')) return;
+  function fieldMode() { return C.depthMode !== 'point'; }
+  function awaiting(t) { return !!(t && (t.pend || t.closing)); }
+  function applyDepth(t, depth) { t.points.forEach(function (p) { if (!p.prof) p.prof = depth; }); t.depth = depth; }
+  function endField(t) {
     if (t.pend) pushSample(t, t.pend, '', null, null);
     if (!t.pname && here && here.how === 'dedans') { t.pname = here.p.nom; t.pclient = here.p.client; }
-    t.end = Date.now(); T.current = null; stopArm = 0; saveT();
+    delete t.closing; t.end = Date.now(); T.current = null; stopArm = 0; saveT();
     sleepOff(); unwake(); autoPid = ''; candPid = '';
     if (!needPhoneWatch()) stopPhoneWatch();
     if (!(C.source === 'module' && serialPort) && !needPhoneWatch()) resetPos();
     ui(); fitAll();
+  }
+  function stopTournee(skipConfirm) {
+    var t = cur(); if (!t || t.closing) return;
+    if (!skipConfirm && !confirm('Terminer le champ ?')) return;
+    if (fieldMode() && t.points.length) {
+      if (t.depth) { applyDepth(t, t.depth); endField(t); return; }     // profondeur déjà annoncée pendant le champ
+      t.closing = true; saveT(); armVoice(); feedback('ok');            // sinon on la demande maintenant : une seule pour tout le champ
+      say('Profondeur du champ ?', function () { if (voiceActive) listenDepth(); });
+      ui(); return;
+    }
+    endField(t);
+  }
+  function finishField(fn, src) {
+    var t = cur(); if (!t) return false;
+    var depth = DEPTHS[fn]; clearVoice(); applyDepth(t, depth); endField(t); feedback('ok');
+    say('Champ terminé, ' + depth.replace(' cm', ' centimètres') + (src === 'default' ? ', par défaut' : '')); toast('Champ terminé · profondeur ' + depth + (src === 'default' ? ' (défaut)' : ''), 3000);
+    return true;
   }
   // bouton / touche de télécommande : démarre le champ, ou l'arrête après un 2e appui (anti-erreur)
   function toggleField() {
@@ -439,7 +457,8 @@
       if (cur()) { feedback('ok'); say('Champ démarré' + (here && here.how === 'dedans' ? ', ' + here.p.nom : '')); toast('Champ démarré', 1800); }
       return;
     }
-    if (stopArm && now - stopArm < 3500) { stopTournee(true); feedback('ok'); say('Champ terminé'); toast('Champ terminé', 2000); return; }
+    if (cur().closing) { commitDepth(C.depthDef || 'd90', 'default'); return; }          // 3e appui pendant la question : valeur par défaut tout de suite
+    if (stopArm && now - stopArm < 3500) { stopTournee(true); if (!cur()) { feedback('ok'); say('Champ terminé'); toast('Champ terminé', 2000); } return; }
     stopArm = now; feedback('warn'); say('Appuyez encore pour terminer le champ'); toast('Appuyez encore pour terminer le champ', 3200);
   }
 
@@ -473,9 +492,10 @@
     saveT();
     var warn = at && at.warn, out = par ? false : (at && !at.none);
     feedback(warn ? 'warn' : 'ok');
-    say(depth ? depth.replace(' cm', ' centimètres') + (out ? ', hors parcelle' : warn ? ', attention limite de parcelle' : '') : 'Prélèvement ' + t.points.length + ' sans profondeur');
+    var tail = out ? ', hors parcelle' : warn ? ', attention limite de parcelle' : '';
+    say(depth ? depth.replace(' cm', ' centimètres') + tail : 'Prélèvement ' + t.points.length + (fieldMode() ? tail : ' sans profondeur'));
     ui();
-    toast('Prélèvement ' + t.points.length + ' · ' + (depth || 'sans profondeur') + ' · ' + (p.parcelle || (out ? 'HORS PARCELLE' : '')) + (warn ? ' ⚠' : ''), warn ? 2800 : 1600);
+    toast('Prélèvement ' + t.points.length + ' · ' + (depth || (fieldMode() ? '' : 'sans profondeur')) + ' · ' + (p.parcelle || (out ? 'HORS PARCELLE' : '')) + (warn ? ' ⚠' : ''), warn ? 2800 : 1600);
   }
   // ----- profondeur annoncée à la voix (reconnaissance vocale du navigateur, nécessite le réseau et le micro)
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition, voiceTimer = 0, voiceRec = null, voiceActive = false, voiceTries = 0;
@@ -500,7 +520,7 @@
     r.onresult = function (ev) {
       var fn = '', heard = [];
       for (var i = 0; i < ev.results.length && !fn; i++) for (var j = 0; j < ev.results[i].length && !fn; j++) { var tx = ev.results[i][j].transcript; heard.push(tx); fn = parseDepth(tx); }
-      if (fn && voiceActive) { var t = cur(); clearVoice(); if (t && t.pend) commitDepth(fn, 'voice'); }
+      if (fn && voiceActive) { var t = cur(); clearVoice(); if (awaiting(t)) commitDepth(fn, 'voice'); }
       else if (heard.length) toast('Pas compris : « ' + heard[0] + ' »', 1800);
     };
     r.onerror = function (ev) {
@@ -514,11 +534,12 @@
     voiceActive = true;
     voiceTimer = setTimeout(function () {                              // personne n'a annoncé : valeur par défaut
       voiceTimer = 0; var t = cur(); var fn = C.depthDef || 'd90'; clearVoice();
-      if (t && t.pend) { commitDepth(fn, 'default'); say('Par défaut, ' + DEPTHS[fn].replace(' cm', ' centimètres')); }
+      if (awaiting(t)) { commitDepth(fn, 'default'); if (!fieldMode()) say('Par défaut, ' + DEPTHS[fn].replace(' cm', ' centimètres')); }
     }, (C.voiceWait || 8) * 1000);
   }
   function startSample(src) {                                         // bouton « lancer le prélèvement »
-    var t = cur(); if (!t) return false;
+    var t = cur(); if (!t || t.closing) return false;
+    if (fieldMode()) { var s0 = buildSample(src); if (!s0) return false; pushSample(t, s0.p, '', s0.at, s0.par); return true; }   // la profondeur sera demandée à la clôture du champ
     if (t.pend) pushSample(t, t.pend, '', null, null);                // 2e appui sans profondeur : le précédent est gardé sans profondeur
     var s = buildSample(src); if (!s) return false;
     s.p.warn = !!s.at.warn; s.p.out = !s.par && !s.at.none;
@@ -529,14 +550,21 @@
   }
   function commitDepth(fn, src) {                                     // bouton 30 / 60 / 90 cm : clôture le prélèvement lancé
     var t = cur(), depth = DEPTHS[fn]; if (!t) return false;
+    if (fieldMode()) {
+      if (t.closing) return finishField(fn, src);
+      t.depth = depth; saveT(); feedback('ok'); say('Profondeur du champ, ' + depth.replace(' cm', ' centimètres')); toast('Profondeur du champ : ' + depth, 2500); ui(); renderRemote(); return true;
+    }
     if (t.pend) { var p = t.pend, w = p.warn, o = p.out; delete p.warn; delete p.out; pushSample(t, p, depth, { warn: w, none: false }, o ? null : { id: 1 }); return true; }
     var s = buildSample(src); if (!s) return false;                   // pas de prélèvement lancé : on l'enregistre directement
     pushSample(t, s.p, depth, s.at, s.par); return true;
   }
-  function cancelPend() { clearVoice(); var t = cur(); if (t && t.pend) { delete t.pend; saveT(); feedback('undo'); say('Prélèvement annulé'); ui(); toast('Prélèvement annulé', 1500); } }
+  function cancelPend() {
+    clearVoice(); var t = cur();
+    if (t && t.closing) { delete t.closing; saveT(); feedback('undo'); say('Champ repris'); ui(); toast('Champ repris', 1500); return; }
+    if (t && t.pend) { delete t.pend; saveT(); feedback('undo'); say('Prélèvement annulé'); ui(); toast('Prélèvement annulé', 1500); } }
   function undoLast() {
     var t = cur(); if (!t) return false;
-    if (t.pend) { cancelPend(); return true; }
+    if (t.pend || t.closing) { cancelPend(); return true; }
     if (!t.points.length) { feedback('err'); return false; }
     t.points.pop(); saveT(); feedback('undo'); say('Annulé'); ui(); toast('Dernier prélèvement annulé', 1500); return true;
   }
@@ -680,7 +708,8 @@
     }).join('<br>') + '<br>' + (!C.media ? '⚠ Mode média désactivé' : (sil && !sil.paused ? '✅ Média actif : les boutons média sont reçus' : '⚠ Média inactif : touchez l’écran une fois'));
   }
   function renderRemote() {
-    $('remoteState').textContent = cur() ? (C.media ? 'Mode média actif · ' : '') + 'Champ : 2 appuis sur le bouton champ pour terminer' : '';
+    var tc = cur();
+    $('remoteState').textContent = tc ? (tc.depth ? 'Profondeur du champ : ' + tc.depth + ' · ' : '') + (C.media ? 'Mode média actif · ' : '') + 'Champ : 2 appuis sur le bouton champ pour terminer' : '';
   }
 
   // ================= Veille noire =================
@@ -862,9 +891,13 @@
     var t = cur(), running = !!t;
     $('btnStart').classList.toggle('hide', running);
     $('runCtrl').classList.toggle('hide', !running);
-    var pend = running && t.pend;
+    var pend = running && (t.pend || t.closing);
     $('btnPoint').classList.toggle('hide', !!pend); $('pendBox').classList.toggle('hide', !pend);
-    if (pend) $('pendTxt').textContent = 'Prélèvement n° ' + (t.points.length + 1) + ' lancé' + (pend.parcelle ? ' · ' + pend.parcelle : '') + ' — ' + (C.voiceDepth ? '🎤 dites 30, 60 ou 90 (sinon ' + DEPTHS[C.depthDef || 'd90'] + ') ou touchez un bouton' : 'choisissez la profondeur');
+    if (pend) {
+      var hint = C.voiceDepth ? '🎤 dites 30, 60 ou 90 (sinon ' + DEPTHS[C.depthDef || 'd90'] + ') ou touchez un bouton' : 'choisissez la profondeur';
+      $('pendTxt').textContent = t.closing ? 'Profondeur du champ ? ' + hint : 'Prélèvement n° ' + (t.points.length + 1) + ' lancé' + (t.pend && t.pend.parcelle ? ' · ' + t.pend.parcelle : '') + ' — ' + hint;
+      $('btnPendCancel').textContent = t.closing ? '↩ Reprendre le champ' : '✕ Annuler ce prélèvement';
+    }
     $('curPointsCard').classList.toggle('hide', !running || !t.points.length);
     if (running) {
       $('curPoints').innerHTML = t.points.map(function (p, i) { return pointRow(p, i, t.id); }).reverse().join('');
@@ -990,6 +1023,7 @@
   $('btnModule').onclick = function () { if (serialPort) closeModule().then(function () { setModInfo('Module déconnecté.'); }); else connectModule(); };
   $('linkSel').onchange = function () { C.link = this.value; saveC(); };
   $('baudSel').onchange = function () { C.baud = parseInt(this.value, 10) || 115200; saveC(); if (serialPort) setModInfo('Vitesse modifiée : déconnectez puis reconnectez le module.'); };
+  $('depthMode').value = C.depthMode || 'field'; $('depthMode').onchange = function () { C.depthMode = this.value; saveC(); };
   $('depthDef').value = C.depthDef || 'd90'; $('voiceWait').value = String(C.voiceWait || 8);
   $('depthDef').onchange = function () { C.depthDef = this.value; saveC(); };
   $('voiceWait').onchange = function () { C.voiceWait = +this.value; saveC(); };

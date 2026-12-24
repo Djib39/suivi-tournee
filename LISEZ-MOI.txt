@@ -24,3 +24,6 @@ Réglages > Télécommande : chaque fonction peut être réaffectée à n'import
 
 --- Profondeur à la voix ---
 Après « lancer le prélèvement », l'appli dit « profondeur ? » : annoncez 30, 60 ou 90. Sans annonce, la valeur par défaut (90 cm, réglable) est enregistrée après le délai. Un bouton physique de profondeur reste prioritaire. Nécessite réseau + micro autorisé (Réglages > Tester le micro).
+
+--- Profondeur une seule fois par champ (réglage par défaut) ---
+Chaque prélèvement s'enregistre tout de suite. À la clôture du champ (2 appuis sur le bouton champ), l'appli demande la profondeur (voix, boutons 30/60/90 ou valeur par défaut) et l'applique à tous les prélèvements du champ. Un bouton de profondeur pressé pendant le champ la préréglera (plus de question à la clôture). Réglages > Télécommande : « Quand demander la profondeur » permet de revenir au mode « à chaque prélèvement ».
